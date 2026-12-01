@@ -81,11 +81,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         const appSecret = settings[self.StorageKeys.FEISHU_APP_SECRET];
 
         if (!appId || !appSecret) {
-          throw new Error('Feishu API is not fully configured in Options.');
+          throw new Error('还没有配置飞书应用凭证，请在设置页填写 App ID 和 App Secret。');
         }
 
         if (!dbUrl) {
-          throw new Error('Feishu DB URL is required.');
+          throw new Error('没有填写目标飞书表格链接。');
         }
 
         const result = await self.appendToFeishu(appId, appSecret, dbUrl, recordData, screenshots || {}, matchField || '', {

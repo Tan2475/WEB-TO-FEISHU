@@ -48,6 +48,15 @@ function parseFeishuUrl(url) {
   }
 }
 
+// ==== 错误包装 ====
+// 飞书接口的错误说明多为英文或纯错误码，统一附上 code，
+// 由 shared/errors.js 在展示层翻译成中文结论与操作建议。
+function apiError(prefix, data, fallback = '飞书未返回错误说明') {
+  const msg = (data && data.msg) || fallback;
+  const code = data && data.code;
+  return new Error(code ? `${prefix}: ${msg}（code ${code}）` : `${prefix}: ${msg}`);
+}
+
 // ==== tenant_access_token 缓存 ====
 // token 有效期 2 小时，逐条写入时不必每次重新申请。
 // 缓存键带上 app_secret 的指纹，凭证改动后自动失效，避免沿用旧 token。
@@ -139,7 +148,7 @@ async function getTenantAccessToken(appId, appSecret) {
   });
   const data = await response.json();
   if (data.code !== 0) {
-    throw new Error(`Auth Error: ${data.msg}`);
+    throw apiError('Auth Error', data);
   }
 
   const ttl = Number(data.expire) > 0 ? Number(data.expire) * 1000 : 7200 * 1000;
@@ -219,7 +228,7 @@ async function uploadBitableImage(accessToken, appToken, image, fieldName) {
   });
   const data = await res.json();
   if (data.code !== 0) {
-    throw new Error(`上传图片素材失败: ${data.msg} (code ${data.code})`);
+    throw apiError('上传图片素材失败', data);
   }
   return data.data.file_token;
 }
@@ -234,7 +243,7 @@ async function writeSheetImage(accessToken, spreadsheetToken, range, image, fiel
   const fileName = buildMediaName(fieldName, image.ext);
 
   const payloads = [image.base64, Array.from(base64ToBytes(image.base64))];
-  let lastError = '';
+  let lastError = null;
 
   for (const payload of payloads) {
     const res = await fetch(url, {
@@ -247,10 +256,10 @@ async function writeSheetImage(accessToken, spreadsheetToken, range, image, fiel
     });
     const data = await res.json();
     if (data.code === 0) return;
-    lastError = `${data.msg} (code ${data.code})`;
+    lastError = data;
   }
 
-  throw new Error(`写入图片失败: ${lastError}`);
+  throw apiError('写入图片失败', lastError);
 }
 
 /**
@@ -432,7 +441,7 @@ async function fetchSheetList(accessToken, spreadsheetToken) {
   const url = `https://open.feishu.cn/open-apis/sheets/v3/spreadsheets/${spreadsheetToken}/sheets/query`;
   const response = await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } });
   const data = await response.json();
-  if (data.code !== 0) throw new Error(`获取电子表格信息失败: ${data.msg}`);
+  if (data.code !== 0) throw apiError('获取电子表格信息失败', data);
 
   const sheets = data.data && data.data.sheets;
   if (!Array.isArray(sheets) || sheets.length === 0) {
@@ -450,7 +459,7 @@ async function fetchEmbeddedBitableBlock(accessToken, spreadsheetToken, sheetId)
   const url = `https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/${spreadsheetToken}/metainfo`;
   const response = await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } });
   const data = await response.json();
-  if (data.code !== 0) throw new Error(`读取电子表格元信息失败: ${data.msg}`);
+  if (data.code !== 0) throw apiError('读取电子表格元信息失败', data);
 
   const sheets = data.data && data.data.sheets;
   if (!Array.isArray(sheets)) return null;
@@ -502,7 +511,7 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
       headers: { 'Authorization': `Bearer ${accessToken}` }
     });
     const wikiData = await wikiRes.json();
-    if (wikiData.code !== 0) throw new Error(`解析 Wiki 链接失败: ${wikiData.msg}`);
+    if (wikiData.code !== 0) throw apiError('解析 Wiki 链接失败', wikiData);
 
     const objType = wikiData.data.node.obj_type;
     const objToken = wikiData.data.node.obj_token;
@@ -607,9 +616,7 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     if (data.code === 0) {
       return { ...data.data.record, warnings, operation: recordId ? 'updated' : 'created' };
     }
-    // 1254068 = URLFieldConvFail：超链接列收到了无法解析为链接的值
-    const hint = data.code === 1254068 ? '（超链接列的值不是合法链接，请检查该列字段类型或改用「链接」提取）' : '';
-    throw new Error(`Bitable API 写入失败: ${data.msg}${hint}`);
+    throw apiError('Bitable API 写入失败', data);
   }
   else if (parsed.type === 'sheet') {
     // 电子表格 API (Spreadsheet)
@@ -626,7 +633,7 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     const getRangeUrl = `https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/${parsed.token}/values/${targetSheetId}!A1:${headerLastColumn}1`;
     const headerRes = await fetch(getRangeUrl, { headers: { 'Authorization': `Bearer ${accessToken}` } });
     const headerData = await headerRes.json();
-    if (headerData.code !== 0) throw new Error(`读取表头失败: ${headerData.msg}`);
+    if (headerData.code !== 0) throw apiError('读取表头失败', headerData);
 
     // headerData.data.valueRange.values 是个二维数组
     const headers = (headerData.data && headerData.data.valueRange && headerData.data.valueRange.values && headerData.data.valueRange.values[0]) || [];
@@ -702,7 +709,7 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
       });
       writeData = await appendRes.json();
     }
-    if (writeData.code !== 0) throw new Error(`电子表格写入失败: ${writeData.msg}`);
+    if (writeData.code !== 0) throw apiError('电子表格写入失败', writeData);
 
     // 5. 截图字段：定位刚追加的行，并发写入各自的单元格（每张独立单元格，互不冲突）
     const screenshotEntries = Object.entries(screenshots || {}).filter(([, v]) => !!v);
@@ -784,7 +791,7 @@ async function findBitableRecord(accessToken, recordsUrl, fieldName, matchValue)
     const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
     const result = await response.json();
     if (result.code !== 0 || !Array.isArray(result.data?.items)) {
-      throw new Error(`查找匹配记录失败：${result.msg || '响应数据无效'}`);
+      throw apiError('查找匹配记录失败', result, '响应数据无效');
     }
     for (const record of result.data.items) {
       if (!matchesFieldValue(record.fields?.[fieldName], matchValue)) continue;
@@ -810,7 +817,7 @@ async function findSheetRow(accessToken, token, sheetId, columnIndex, matchValue
   for (let start = 2; start <= rowCount; start += 5000) {
     const range = `${sheetId}!${column}${start}:${column}${Math.min(start + 4999, rowCount)}`;
     const result = await (await fetch(`https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/${token}/values/${range}?valueRenderOption=UnformattedValue`, { headers })).json();
-    if (result.code !== 0 || !result.data?.valueRange) throw new Error(`读取匹配列失败：${result.msg || '响应数据无效'}`);
+    if (result.code !== 0 || !result.data?.valueRange) throw apiError('读取匹配列失败', result, '响应数据无效');
     const rows = result.data.valueRange.values || [];
     if (!Array.isArray(rows)) throw new Error('读取匹配列失败：响应数据无效。');
     rows.forEach((row, index) => {

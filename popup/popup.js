@@ -24,6 +24,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const resultIcon = document.getElementById('resultIcon');
   const resultMsg = document.getElementById('resultMsg');
+  const resultHint = document.getElementById('resultHint');
+  const resultDetailWrap = document.getElementById('resultDetailWrap');
+  const resultDetail = document.getElementById('resultDetail');
   const closeBtn = document.getElementById('closeBtn');
   const loadingText = loadingView.querySelector('p');
 
@@ -455,7 +458,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentRequestId = null;
 
     if (!response || !response.success) {
-      showError("写入飞书失败：" + (response?.error || '后台未返回错误详情，请先检查目标表格是否已写入。'));
+      showError(response?.error || '后台没有返回写入结果，请先确认目标表格里是否已经多了一行。');
       return;
     }
 
@@ -487,15 +490,54 @@ document.addEventListener('DOMContentLoaded', async () => {
     viewEl.classList.remove('hidden');
   }
 
+  // 错误文案统一走 shared/errors.js 翻译；模块缺失时退回原文，不让提示消失
+  function describe(raw) {
+    if (typeof describeError === 'function') return describeError(raw);
+    const text = String(raw == null ? '' : raw);
+    return { title: text || '出错了', hints: [], detail: text };
+  }
+
+  function clearResultExtra() {
+    resultHint.classList.add('hidden');
+    resultHint.textContent = '';
+    resultDetailWrap.classList.add('hidden');
+    resultDetailWrap.open = false;
+    resultDetail.textContent = '';
+  }
+
   function showError(msg) {
+    const info = describe(msg);
     showView(resultView);
+    clearResultExtra();
     resultIcon.innerHTML = `<div class="w-12 h-12 mx-auto bg-red-100 text-red-600 rounded-full flex items-center justify-center mb-3"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></div>`;
     resultMsg.className = "text-sm text-red-600 font-medium px-4 break-words";
-    resultMsg.textContent = msg;
+    resultMsg.textContent = info.title;
+
+    if (info.hints && info.hints.length > 0) {
+      const head = document.createElement('div');
+      head.className = 'font-bold text-gray-700 mb-1';
+      head.textContent = '可以试试：';
+      resultHint.appendChild(head);
+      const list = document.createElement('ul');
+      list.className = 'space-y-1';
+      info.hints.forEach((hint) => {
+        const li = document.createElement('li');
+        li.textContent = `· ${hint}`;
+        list.appendChild(li);
+      });
+      resultHint.appendChild(list);
+      resultHint.classList.remove('hidden');
+    }
+
+    if (info.detail && info.detail !== info.title) {
+      resultDetail.textContent = info.detail;
+      resultDetailWrap.classList.remove('hidden');
+    }
   }
 
   function showSuccess(msg) {
     showView(resultView);
+    clearResultExtra();
     resultIcon.innerHTML = `<div class="w-12 h-12 mx-auto bg-green-100 text-green-600 rounded-full flex items-center justify-center mb-3"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg></div>`;
     resultMsg.className = "text-sm text-green-600 font-medium px-4";
     resultMsg.textContent = msg;
@@ -503,6 +545,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function showWarn(msg) {
     showView(resultView);
+    clearResultExtra();
     resultIcon.innerHTML = `<div class="w-12 h-12 mx-auto bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mb-3"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path></svg></div>`;
     resultMsg.className = "text-sm text-amber-600 font-medium px-4 break-words";
     resultMsg.textContent = msg;
