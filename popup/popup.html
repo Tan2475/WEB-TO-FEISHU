@@ -77,15 +77,15 @@
     </div>
 
     <!-- State: Success/Error -->
-    <div id="resultView" class="hidden space-y-3 py-4 text-center">
+    <div id="resultView" class="hidden space-y-2 py-5 text-center">
       <div id="resultIcon"></div>
       <p id="resultMsg" class="text-sm font-medium"></p>
-      <div id="resultHint" class="hidden text-left text-xs text-gray-600 bg-gray-100 border border-gray-200 rounded-lg p-2.5 leading-relaxed"></div>
-      <details id="resultDetailWrap" class="hidden text-left">
-        <summary class="text-[11px] text-gray-400 cursor-pointer select-none hover:text-gray-600">技术细节</summary>
-        <pre id="resultDetail" class="mt-1 text-[11px] text-gray-500 bg-white border border-gray-200 rounded p-2 whitespace-pre-wrap break-all"></pre>
-      </details>
-      <button id="closeBtn" class="mt-4 w-full bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg transition">关闭</button>
+      <p id="resultHint" class="hidden text-xs text-gray-500 leading-relaxed px-2"></p>
+      <pre id="resultDetail" class="hidden mx-1 mt-1 text-[11px] text-gray-400 bg-gray-50 border border-gray-100 rounded p-2 whitespace-pre-wrap break-all text-left"></pre>
+      <div class="flex items-center space-x-2 pt-3">
+        <button id="detailBtn" class="hidden text-xs text-gray-400 hover:text-gray-600 px-2 transition">详情</button>
+        <button id="closeBtn" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 rounded-lg transition">关闭</button>
+      </div>
     </div>
 
   </div>
