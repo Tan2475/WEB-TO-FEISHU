@@ -11,7 +11,8 @@ function load(file, globals = {}) {
 }
 
 function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, failRead = false,
-  headers = ['ID', '标题', '备注', '截图'], sheetMeta = null, block = null, chromeGlobal = null } = {}) {
+  headers = ['ID', '标题', '备注', '截图'], sheetMeta = null, block = null, chromeGlobal = null,
+  fieldSchema = [] } = {}) {
   const requests = [], writes = [];
   const context = load('shared/feishu.js', {
     ...(chromeGlobal ? { chrome: chromeGlobal } : {}),
@@ -24,6 +25,7 @@ function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, 
     if (url.includes('/auth/')) data = { tenant_access_token: 'mock' };
     else if (url.includes('/sheets/query')) data = { sheets: [sheetMeta ||
       { sheet_id: 's1', grid_properties: { row_count: rowCount, column_count: headers.length } }] };
+    else if (method === 'GET' && url.includes('/fields')) data = { items: fieldSchema, has_more: false };
     else if (method === 'GET' && url.includes('/values/')) {
       const range = decodeURIComponent(url.split('/values/')[1]);
       if (/!A1:[A-Z]+1$/.test(range)) data = { valueRange: { values: [headers] } };
@@ -382,4 +384,49 @@ test('progress callback failures never abort the write', async () => {
   const c = client();
   const result = await c.run({ ID: 'key' }, {}, '', { onProgress: () => { throw new Error('boom'); } });
   assert.equal(result.operation, 'created');
+});
+
+test('bitable hyperlink columns receive { link, text } instead of raw text', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [
+    { field_name: '主页链接', type: 15, ui_type: 'Url' },
+    { field_name: '达人昵称', type: 1, ui_type: 'Text' }
+  ] });
+  await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc', 达人昵称: '小张' }, {}, '');
+  const fields = c.writes[0].body.fields;
+  assert.deepEqual(fields['主页链接'], { link: 'https://www.douyin.com/user/abc', text: 'https://www.douyin.com/user/abc' });
+  assert.equal(fields['达人昵称'], '小张');
+});
+
+test('bitable hyperlink extracts the URL out of share text', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [
+    { field_name: '主页链接', type: 15, ui_type: 'Url' }
+  ] });
+  await c.run({ ID: 'key', 主页链接: '复制打开抖音，看看 https://v.douyin.com/abcd/ 的作品' }, {}, '');
+  assert.equal(c.writes[0].body.fields['主页链接'].link, 'https://v.douyin.com/abcd/');
+});
+
+test('bitable hyperlink skips non-URL values with a warning instead of failing the row', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [
+    { field_name: '主页链接', type: 15, ui_type: 'Url' },
+    { field_name: '达人昵称', type: 1, ui_type: 'Text' }
+  ] });
+  const result = await c.run({ ID: 'key', 主页链接: '抖音号 12345', 达人昵称: '小张' }, {}, '');
+  assert.equal(result.operation, 'created');
+  assert.match(result.warnings[0], /超链接/);
+  assert.equal(Object.hasOwn(c.writes[0].body.fields, '主页链接'), false);
+  assert.equal(c.writes[0].body.fields['达人昵称'], '小张');
+});
+
+test('bitable write stops before creating a record when every field is dropped', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [
+    { field_name: '主页链接', type: 15, ui_type: 'Url' }
+  ] });
+  await assert.rejects(c.run({ 主页链接: '抖音号 12345' }, {}, ''), /没有可写入/);
+  assert.equal(c.writes.length, 0);
+});
+
+test('bitable write keeps raw values when no field schema is available', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [] });
+  await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' }, {}, '');
+  assert.equal(c.writes[0].body.fields['主页链接'], 'https://www.douyin.com/user/abc');
 });

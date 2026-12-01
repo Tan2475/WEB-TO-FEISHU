@@ -291,6 +291,117 @@ function resolveAppendedRow(appendData) {
   return null;
 }
 
+// ==== 超链接字段兼容 ====
+// 多维表格的「超链接」列只接受合法链接，收到纯文本会返回 1254068 URLFieldConvFail，
+// 导致整条记录写入失败。抓取结果常是「抖音号/昵称/分享文案」或带说明文字的链接，
+// 因此在写入前按字段 schema 归一化：能提取出 http(s) 链接就组装成 { link, text }，
+// 提取不到则跳过该字段并提示，不拖垮其它字段。
+
+const URL_PREFIX_PATTERN = /^https?:\/\//i;
+const EMBEDDED_URL_PATTERN = /https?:\/\/[^\s"'<>，。；：、！？（）【】《》]+/i;
+const URL_TRAILING_CHARS = /[)\]"'，。；：、！？）】》>]+$/;
+
+function isBitableUrlField(field) {
+  if (!field) return false;
+  // 新版接口返回 ui_type: "Url"；旧版用 type 15 表示超链接
+  if (/^url$/i.test(String(field.ui_type || ''))) return true;
+  if (field.type === 15) return true;
+  if (field.style && field.style.type === 'url') return true;
+  return !!(field.property && field.property.type === 'url');
+}
+
+function collectUrlText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (Array.isArray(value)) return value.map(collectUrlText).filter(Boolean).join('');
+  if (value && typeof value === 'object') {
+    if (typeof value.link === 'string') return value.link;
+    if (typeof value.text === 'string') return value.text;
+    return typeof value.value === 'string' ? value.value : '';
+  }
+  return '';
+}
+
+/**
+ * 从任意抓取值里提取首个 http(s) 链接，提取不到返回 null。
+ */
+function extractHttpUrl(value) {
+  const text = collectUrlText(value).trim();
+  if (!text) return null;
+
+  if (URL_PREFIX_PATTERN.test(text)) {
+    const candidate = text.split(/\s+/)[0].replace(URL_TRAILING_CHARS, '');
+    return candidate.length > 8 ? candidate : null;
+  }
+
+  const matched = EMBEDDED_URL_PATTERN.exec(text);
+  return matched ? matched[0].replace(URL_TRAILING_CHARS, '') : null;
+}
+
+/**
+ * 把超链接字段的值归一化为飞书要求的 { link, text }；无法解析时返回 null。
+ */
+function normalizeUrlFieldValue(value) {
+  const link = extractHttpUrl(value);
+  if (!link) return null;
+
+  const original = collectUrlText(value).trim();
+  const hasText = !!(original && !URL_PREFIX_PATTERN.test(original));
+  return { link, text: hasText ? original.slice(0, 100) : link };
+}
+
+/**
+ * 读取多维表格字段类型映射，供写入前按字段类型做值适配。
+ * 读不到 schema 时返回空 Map，退化为原行为，不影响正常写入。
+ */
+async function fetchBitableFieldMap(accessToken, appToken, tableId) {
+  const fields = new Map();
+  let pageToken = '';
+  const seen = new Set();
+  try {
+    do {
+      const url = new URL(`https://open.feishu.cn/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/fields`);
+      url.searchParams.set('page_size', '100');
+      if (pageToken) url.searchParams.set('page_token', pageToken);
+      const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
+      const data = await response.json();
+      if (data.code !== 0 || !data.data) return fields;
+      for (const field of data.data.items || []) {
+        const name = field && (field.field_name || field.name);
+        if (name) fields.set(name, field);
+      }
+      if (!data.data.has_more) break;
+      pageToken = data.data.page_token;
+      if (!pageToken || seen.has(pageToken)) break;
+      seen.add(pageToken);
+    } while (true);
+  } catch (e) {
+    return fields;
+  }
+  return fields;
+}
+
+/**
+ * 写入前按字段类型适配超链接列，产出 warnings 供上层提示。
+ */
+function adaptUrlFields(fields, fieldMap, warnings) {
+  if (!fieldMap || fieldMap.size === 0) return;
+  for (const [name, value] of Object.entries(fields)) {
+    if (!isBitableUrlField(fieldMap.get(name))) continue;
+    if (value == null || value === '') continue;
+    // 附件字段的值是 [{ file_token }]，不会被判为超链接字段，此处仅作兜底
+    if (Array.isArray(value) && value.some(item => item && item.file_token)) continue;
+
+    const normalized = normalizeUrlFieldValue(value);
+    if (!normalized) {
+      delete fields[name];
+      warnings.push(`字段「${name}」是超链接列，但抓到的值「${String(collectUrlText(value)).slice(0, 30)}」不是链接，已跳过。`);
+      continue;
+    }
+    fields[name] = normalized;
+  }
+}
+
 /**
  * 按上限并发执行任务，任一失败在全部结束后抛出首个错误。
  * 截图上传单张 0.3–1 秒，串行会被张数线性放大，并发可显著缩短等待。
@@ -453,6 +564,13 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     // 匹配列只用于定位，不改写原有超链接、公式等类型的值。
     const fields = Object.fromEntries(Object.entries(recordData)
       .filter(([name, value]) => !recordId || (value != null && name !== matchField)));
+
+    // 超链接列必须先转成 { link, text }，否则纯文本会被飞书判为 URLFieldConvFail 而整条失败。
+    if (Object.keys(fields).length > 0) {
+      const fieldMap = await fetchBitableFieldMap(accessToken, parsed.token, parsed.tableId);
+      adaptUrlFields(fields, fieldMap, warnings);
+    }
+
     const uploadTotal = Object.keys(screenshots).length;
     let uploadCount = 0;
     const uploads = Object.entries(screenshots).map(([name, dataUrl]) => async () => {
@@ -471,6 +589,10 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     if (recordId && Object.keys(fields).length === 0) {
       return { record_id: recordId, warnings, operation: 'updated' };
     }
+    if (!recordId && Object.keys(fields).length === 0) {
+      const detail = warnings.length > 0 ? `（${warnings.join('；')}）` : '';
+      throw new Error(`本次没有可写入的有效字段，记录未创建${detail}`);
+    }
     report({ stage: 'write', label: recordId ? '正在更新匹配记录…' : '正在新增记录…' });
     const url = recordId ? `${recordsUrl}/${encodeURIComponent(recordId)}` : recordsUrl;
     const response = await fetch(url, {
@@ -485,7 +607,9 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     if (data.code === 0) {
       return { ...data.data.record, warnings, operation: recordId ? 'updated' : 'created' };
     }
-    throw new Error(`Bitable API 写入失败: ${data.msg}`);
+    // 1254068 = URLFieldConvFail：超链接列收到了无法解析为链接的值
+    const hint = data.code === 1254068 ? '（超链接列的值不是合法链接，请检查该列字段类型或改用「链接」提取）' : '';
+    throw new Error(`Bitable API 写入失败: ${data.msg}${hint}`);
   }
   else if (parsed.type === 'sheet') {
     // 电子表格 API (Spreadsheet)
