@@ -410,12 +410,14 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
     }
   }
 
-  function readFieldValue(el, type) {
+  function readFieldValue(el, type, attr) {
     switch (type) {
       case 'href': return el.href || el.getAttribute('href');
       case 'src': return el.src || el.getAttribute('src');
       case 'html': return el.innerHTML;
       case 'value': return el.value;
+      // 任意属性：data-*、aria-*、title、content、datetime 等，统一按字符串返回
+      case 'attr': return attr ? el.getAttribute(attr) : null;
       default: return (el.innerText || el.textContent)?.trim() || null;
     }
   }
@@ -428,7 +430,7 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
     const deadline = Date.now() + timeout;
     const findMissing = query => fields.filter(field => {
       const el = query(field.selector);
-      return !el || (requireValue && !hasFieldValue(readFieldValue(el, field.type)));
+      return !el || (requireValue && !hasFieldValue(readFieldValue(el, field.type, field.attr)));
     });
     const query = visibleOnly ? queryVisibleField : requireValue ? deepQuery : safeQuery;
     for (;;) {
@@ -1014,7 +1016,7 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
             } else if (field.selector) {
               const el = visibleOnly ? queryVisibleField(field.selector) : deepQuery(field.selector);
               if (el) {
-                value = readFieldValue(el, field.type);
+                value = readFieldValue(el, field.type, field.attr);
                 if (preActed && !hasFieldValue(value)) {
                   value = null;
                   missingFields.push(field.name);

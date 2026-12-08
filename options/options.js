@@ -35,6 +35,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let activePickerInput = null; // 正在等待元素拾取结果的选择器输入框
   let activeRegionTarget = null; // 正在等待区域框选结果的字段上下文
   let incompleteScreenshotCount = 0; // 本次保存中被丢弃的未框选截图字段数
+  let incompleteAttrCount = 0; // 本次保存中被丢弃的缺属性名的属性提取字段数
 
   // Load existing data
   let data;
@@ -59,6 +60,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Handle Save
   saveGlobalBtn.addEventListener('click', async () => {
     incompleteScreenshotCount = 0;
+    incompleteAttrCount = 0;
     const rulesToSave = collectRulesFromUI();
     const matchError = rulesToSave.map(validateRuleMatchField).find(Boolean);
     if (matchError) {
@@ -81,6 +83,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (incompleteScreenshotCount > 0) {
       showToast(`已保存，但有 ${incompleteScreenshotCount} 个截图字段未框选区域，暂不会执行`);
+    } else if (incompleteAttrCount > 0) {
+      showToast(`已保存，但有 ${incompleteAttrCount} 个属性字段缺少属性名或选择器，暂不会执行`);
     } else {
       showToast('配置与规则已成功保存！');
     }
@@ -137,6 +141,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const type = fieldItem.querySelector('.field-type').value;
       const selector = fieldItem.querySelector('.field-selector').value.trim();
       const regionInput = fieldItem.querySelector('.field-region');
+      const attrInput = fieldItem.querySelector('.field-attr');
+      const attr = attrInput ? attrInput.value.trim() : '';
 
       if (type === 'screenshot' || type === 'module_screenshot') {
         const region = parseRegionValue(regionInput ? regionInput.value : '');
@@ -145,6 +151,16 @@ document.addEventListener('DOMContentLoaded', async () => {
           fields.push({ name: fieldName, selector: '', type: 'screenshot', region });
         } else if (fieldName) {
           incompleteScreenshotCount++;
+        }
+        return;
+      }
+
+      // 属性提取：选择器与属性名缺一不可，缺了就不落库，交由保存后的提示暴露
+      if (type === 'attr') {
+        if (fieldName && selector && attr) {
+          fields.push({ name: fieldName, selector, type, attr });
+        } else if (fieldName) {
+          incompleteAttrCount++;
         }
         return;
       }
@@ -272,12 +288,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const typeSelect = clone.querySelector('.field-type');
     const delFieldBtn = clone.querySelector('.delete-field-btn');
     const regionInput = clone.querySelector('.field-region');
+    const attrInput = clone.querySelector('.field-attr');
     const pickFieldBtn = clone.querySelector('.pick-field-btn');
 
     if (fieldData.name) nameInput.value = fieldData.name;
     if (fieldData.selector) selectorInput.value = fieldData.selector;
     if (fieldData.type) typeSelect.value = fieldData.region?.mode === 'module' ? 'module_screenshot' : fieldData.type;
     if (fieldData.region) regionInput.value = JSON.stringify(fieldData.region);
+    if (attrInput && fieldData.attr) attrInput.value = fieldData.attr;
 
     const readRegion = () => parseRegionValue(regionInput.value);
 
@@ -323,6 +341,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           pickFieldBtn.title = '在网页上点击选取目标元素';
         }
       }
+
+      // 属性名输入框只在「提取属性」下出现；切换类型时保留已填内容，避免误清空
+      if (attrInput) attrInput.classList.toggle('hidden', type !== 'attr');
+      if (type === 'attr') selectorInput.placeholder = 'CSS选择器，例如：[data-author-level]';
     };
 
     typeSelect.addEventListener('change', () => {

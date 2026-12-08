@@ -303,17 +303,19 @@
           <input type="hidden" class="field-region">
           <button type="button" class="pick-field-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上点击选取目标元素">🎯 拾取</button>
         </div>
-        <div class="col-span-3">
+        <div class="col-span-3 space-y-2">
           <select class="field-type w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition">
             <option value="text">提取文本内容</option>
             <option value="href">提取链接 (href)</option>
             <option value="src">提取图片 (src)</option>
             <option value="html">提取内部HTML</option>
             <option value="value">提取表单值 (value)</option>
+            <option value="attr">提取属性 (attr)</option>
             <option value="current_url">当前页面 URL (不使用选择器)</option>
             <option value="module_screenshot">模块截图</option>
             <option value="screenshot">自由框选截图</option>
           </select>
+          <input type="text" class="field-attr hidden w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="属性名，如 data-id" title="要提取的属性名，例如 data-author-level、aria-label、title">
         </div>
       </div>
       <button class="delete-field-btn shrink-0 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition p-1.5 opacity-60 group-hover:opacity-100" title="删除字段">

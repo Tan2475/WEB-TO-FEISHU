@@ -3,8 +3,15 @@
 // 全部为纯函数，不依赖 DOM，便于在 options 页复用与后续单测。
 
 const CONFIG_SCHEMA = 'web-to-feishu-config';
-const CONFIG_SCHEMA_VERSION = 5;
-const CONFIG_FIELD_TYPES = ['text', 'href', 'src', 'html', 'value', 'current_url', 'screenshot'];
+// v6 引入 attr 字段类型；旧版本扩展不认识该类型，会把它降级成 text 静默抓错，故要求 v6 才允许导入。
+const CONFIG_SCHEMA_VERSION = 6;
+const CONFIG_FIELD_TYPES = ['text', 'href', 'src', 'html', 'value', 'attr', 'current_url', 'screenshot'];
+
+// HTML 属性名：字母/下划线/冒号开头，允许字母数字与 - _ : .；data-*、aria-* 均在此范围
+const ATTR_NAME_RE = /^[a-zA-Z_:][-a-zA-Z0-9_:.]{0,127}$/;
+function isValidAttrName(value) {
+  return typeof value === 'string' && ATTR_NAME_RE.test(value.trim());
+}
 
 /**
  * 组装导出载荷。
@@ -23,8 +30,9 @@ function buildConfigPayload(options) {
 
   const payload = {
     schema: CONFIG_SCHEMA,
-    // 模块截图、规则页签、截图页签恢复、匹配字段分别要求 v5 / v4 / v3 / v2。
-    schemaVersion: Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.region?.mode === 'module'))
+    // 属性提取要求 v6；模块截图、规则页签、截图页签恢复、匹配字段分别要求 v5 / v4 / v3 / v2。
+    schemaVersion: Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.type === 'attr'))
+      ? 6 : Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.region?.mode === 'module'))
       ? 5 : Array.isArray(rules) && rules.some(rule => typeof rule.tabSelector === 'string' && rule.tabSelector.trim())
       ? 4 : Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.region?.tabSelectors?.length))
         ? 3 : Array.isArray(rules) && rules.some(rule => rule.matchField) ? 2 : 1,
@@ -137,6 +145,12 @@ function normalizeConfigField(rawField) {
 
   // 其余类型没有选择器就是废字段
   if (!selector) return null;
+
+  // 属性提取必须同时给出合法属性名，否则等同于抓不到值，直接丢弃
+  if (type === 'attr') {
+    return isValidAttrName(rawField.attr) ? { name, selector, type, attr: rawField.attr.trim() } : null;
+  }
+
   return { name, selector, type };
 }
 
