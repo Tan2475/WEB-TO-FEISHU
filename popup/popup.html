@@ -6,6 +6,75 @@
   <link rel="stylesheet" href="../dist/tailwind.css">
   <style>
     body { width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+
+    /* 常用表格下拉：手写样式，不依赖 Tailwind 产物，改完刷新扩展即可生效 */
+    .db-combo { display: flex; align-items: stretch; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+    .db-combo:focus-within { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+    .db-combo input { flex: 1 1 auto; min-width: 0; width: 100%; box-sizing: border-box; border: 0; background: transparent; padding: 7px 10px; font-size: 13px; color: #111827; outline: none; font-family: inherit; }
+    .db-toggle { flex: 0 0 auto; width: 28px; display: flex; align-items: center; justify-content: center; border: 0; border-left: 1px solid #f3f4f6; background: #fff; color: #9ca3af; cursor: pointer; border-radius: 0 5px 5px 0; padding: 0; }
+    .db-toggle:hover { color: #2563eb; background: #f9fafb; }
+    .db-toggle svg { width: 14px; height: 14px; transition: transform .15s; }
+    .db-toggle.is-open { color: #2563eb; }
+    .db-toggle.is-open svg { transform: rotate(180deg); }
+
+    .db-hit { display: flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 11px; color: #2563eb; line-height: 1.4; }
+    .db-hit::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #2563eb; flex: 0 0 auto; }
+    .db-hit[hidden] { display: none; }
+
+    .db-panel { margin-top: 8px; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; background: #fff; }
+    .db-panel[hidden] { display: none; }
+    .db-search-wrap { padding: 6px; border-bottom: 1px solid #f3f4f6; }
+    .db-search { width: 100%; box-sizing: border-box; padding: 5px 8px; font-size: 12px; font-family: inherit; color: #111827; background: #f9fafb; border: 1px solid transparent; border-radius: 5px; outline: none; }
+    .db-search:focus { background: #fff; border-color: #d1d5db; }
+    .db-list { max-height: 184px; overflow-y: auto; }
+    .db-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; cursor: pointer; border-top: 1px solid #f3f4f6; }
+    .db-item:first-child { border-top: 0; }
+    .db-item:hover, .db-item.is-active { background: #eff6ff; }
+    .db-item.is-current { box-shadow: inset 2px 0 0 #2563eb; }
+    .db-item-main { flex: 1 1 auto; min-width: 0; }
+    .db-item-name { font-size: 12px; font-weight: 600; color: #111827; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .db-item-note { font-size: 11px; color: #6b7280; margin-top: 2px; min-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .db-item:hover .db-item-name, .db-item.is-active .db-item-name { color: #1d4ed8; }
+    .db-item-side { flex: 0 0 auto; font-size: 11px; color: #9ca3af; padding-top: 1px; }
+    .db-item-actions { display: none; flex: 0 0 auto; gap: 8px; padding-top: 1px; }
+    .db-item:hover .db-item-actions, .db-item.is-active .db-item-actions { display: flex; }
+    .db-item:hover .db-item-side, .db-item.is-active .db-item-side { display: none; }
+    /* 进入二次确认后保持按钮可见，鼠标移开也不会丢掉「确认删除」入口 */
+    .db-item:has(.db-act.is-confirm) .db-item-actions { display: flex; }
+    .db-item:has(.db-act.is-confirm) .db-item-side { display: none; }
+    .db-act { border: 0; background: none; padding: 0; font-size: 11px; font-family: inherit; color: #6b7280; cursor: pointer; white-space: nowrap; }
+    .db-act:hover { color: #2563eb; }
+    .db-act.danger:hover, .db-act.is-confirm { color: #dc2626; }
+    .db-empty { padding: 10px; font-size: 11px; color: #9ca3af; line-height: 1.5; }
+    .db-empty[hidden] { display: none; }
+    .db-add { display: block; width: 100%; text-align: left; padding: 7px 10px; font-size: 11px; font-family: inherit; color: #2563eb; background: #fff; border: 0; border-top: 1px solid #f3f4f6; cursor: pointer; }
+    .db-add:hover:not(:disabled) { background: #f9fafb; }
+    .db-add:disabled { color: #d1d5db; cursor: not-allowed; }
+
+    .db-edit { margin-top: 8px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px 10px; background: #fff; }
+    .db-edit[hidden] { display: none; }
+    .db-edit-head { display: flex; align-items: center; gap: 4px; }
+    .db-back { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border: 0; background: none; color: #6b7280; font-size: 15px; line-height: 1; cursor: pointer; border-radius: 4px; padding: 0; }
+    .db-back:hover { background: #f3f4f6; color: #111827; }
+    .db-edit-title { font-size: 12px; font-weight: 600; color: #111827; }
+    .db-label { display: block; font-size: 11px; color: #6b7280; margin: 8px 0 3px; }
+    .db-label-row { display: flex; align-items: baseline; justify-content: space-between; }
+    .db-count { font-size: 11px; color: #9ca3af; }
+    .db-field { width: 100%; box-sizing: border-box; padding: 5px 8px; font-size: 12px; font-family: inherit; color: #111827; background: #fff; border: 1px solid #d1d5db; border-radius: 5px; outline: none; transition: border-color .15s, box-shadow .15s; }
+    .db-field:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+    .db-field-mono { font-size: 11px; color: #6b7280; }
+    .db-textarea { resize: none; line-height: 1.5; }
+    .db-tip { font-size: 11px; color: #9ca3af; line-height: 1.5; margin: 6px 0 0; }
+    .db-hint { font-size: 11px; color: #1d4ed8; background: #eff6ff; border-radius: 5px; padding: 5px 7px; margin: 7px 0 0; line-height: 1.45; }
+    .db-hint[hidden] { display: none; }
+    .db-hint.is-warn { color: #92400e; background: #fffbeb; }
+    .db-error { font-size: 11px; color: #dc2626; margin: 6px 0 0; line-height: 1.4; }
+    .db-error[hidden] { display: none; }
+    .db-edit-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+    .db-btn { font-size: 12px; font-family: inherit; padding: 4px 14px; border-radius: 5px; border: 1px solid #d1d5db; background: #fff; color: #374151; cursor: pointer; }
+    .db-btn:hover { background: #f9fafb; }
+    .db-btn-primary { background: #111827; border-color: #111827; color: #fff; }
+    .db-btn-primary:hover { background: #000; }
   </style>
 </head>
 <body class="bg-gray-50 text-gray-800 p-4">
@@ -41,7 +110,53 @@
 
       <div class="bg-white p-3 rounded-lg border border-gray-200">
         <label class="block text-xs font-bold text-gray-700 mb-1">目标飞书表格链接 <span class="text-red-500">*</span></label>
-        <input type="text" id="targetDbUrl" class="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 outline-hidden" placeholder="在此粘贴飞书表格完整链接">
+
+        <div class="db-combo">
+          <input type="text" id="targetDbUrl" autocomplete="off" spellcheck="false" placeholder="在此粘贴飞书表格完整链接">
+          <button type="button" id="dbUrlToggleBtn" class="db-toggle" aria-expanded="false" aria-controls="dbUrlPanel" title="常用表格">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+          </button>
+        </div>
+
+        <div id="dbUrlHit" class="db-hit" hidden></div>
+
+        <div id="dbUrlPanel" class="db-panel" hidden>
+          <div class="db-search-wrap">
+            <input type="text" id="dbSearchInput" class="db-search" autocomplete="off" spellcheck="false" placeholder="搜索名称、备注或链接">
+          </div>
+          <div id="dbList" class="db-list"></div>
+          <div id="dbEmpty" class="db-empty" hidden>还没有常用表格</div>
+          <button type="button" id="dbAddBtn" class="db-add" disabled>＋ 收藏当前链接</button>
+        </div>
+
+        <div id="dbEditPanel" class="db-edit" hidden>
+          <div class="db-edit-head">
+            <button type="button" id="dbEditBack" class="db-back" title="返回常用表格" aria-label="返回常用表格">‹</button>
+            <span class="db-edit-title">编辑常用表格</span>
+          </div>
+
+          <p id="dbEditHint" class="db-hint" hidden></p>
+
+          <label class="db-label" for="dbEditName">名称</label>
+          <input type="text" id="dbEditName" class="db-field" maxlength="24" autocomplete="off" placeholder="例如：华东区达人库">
+
+          <label class="db-label" for="dbEditUrl">链接</label>
+          <input type="text" id="dbEditUrl" class="db-field db-field-mono" autocomplete="off" spellcheck="false" placeholder="https://xxx.feishu.cn/base/...">
+
+          <div class="db-label-row">
+            <label class="db-label" for="dbEditNote">备注</label>
+            <span id="dbNoteCount" class="db-count">0 / 60</span>
+          </div>
+          <textarea id="dbEditNote" class="db-field db-textarea" rows="2" maxlength="60" placeholder="选填，例如：只写不读，运营每周同步"></textarea>
+
+          <p class="db-tip">仅在本机下拉里显示，不会写进飞书表格。</p>
+          <p id="dbEditError" class="db-error" hidden></p>
+
+          <div class="db-edit-actions">
+            <button type="button" id="dbEditCancel" class="db-btn">取消</button>
+            <button type="button" id="dbEditSave" class="db-btn db-btn-primary">保存</button>
+          </div>
+        </div>
       </div>
 
       <button id="extractBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition shadow flex justify-center items-center pointer-events-none opacity-50">

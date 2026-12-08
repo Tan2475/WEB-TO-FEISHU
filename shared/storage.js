@@ -6,7 +6,9 @@ const StorageKeys = {
   FEISHU_APP_SECRET: 'FEISHU_APP_SECRET',
   FEISHU_DB_URL: 'FEISHU_DB_URL',
   SCRAPING_RULES: 'SCRAPING_RULES', // Array of rules
-  TEMP_REGION_OVERRIDES: 'TEMP_REGION_OVERRIDES' // 临时区域覆盖：{ "规则名|url关键字": { 字段名: region } }
+  TEMP_REGION_OVERRIDES: 'TEMP_REGION_OVERRIDES', // 临时区域覆盖：{ "规则名|url关键字": { 字段名: region } }
+  // 常用表格收藏：Array<{ id, url, name, note, updatedAt, lastUsedAt }>，顺序即下拉展示顺序
+  FEISHU_DB_URLS: 'FEISHU_DB_URLS'
 };
 
 async function getStorageData(keys) {
