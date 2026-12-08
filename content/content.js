@@ -424,13 +424,61 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
 
   const hasFieldValue = value => value != null && (typeof value !== 'string' || value.trim() !== '');
 
+  /**
+   * 占位掩码（*** / •••）。
+   * 手机号、微信号这类敏感字段在点击「显示」前会先渲染成掩码：文本非空，
+   * 但真实值要等接口返回后再延迟一两秒才替换进来。把掩码当成「已就绪」
+   * 就会读到星号，因此等待阶段必须继续轮询。
+   */
+  const PLACEHOLDER_MASK_RE = /[*＊•]{3,}/;
+  const isPlaceholderMask = value => typeof value === 'string' && PLACEHOLDER_MASK_RE.test(value);
+  const hasUsableValue = value => hasFieldValue(value) && !isPlaceholderMask(value);
+
+  /**
+   * 抓取后剔除指定文案（按普通文字匹配，用户不需要写正则）。
+   * 例：剔除「达人微信号：」得到 xzz789；剔除「粉丝」把 2602粉丝 变成 2602。
+   * 删除所有出现的位置，全角/半角冒号视为相同，字与字之间的空白忽略；
+   * 一条都没匹配上时原样返回，不会误删数据。
+   */
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function removeTextFragments(value, fragments) {
+    if (typeof value !== 'string' || !Array.isArray(fragments) || fragments.length === 0) return value;
+
+    let result = value;
+    for (const fragment of fragments) {
+      const trimmed = typeof fragment === 'string' ? fragment.trim() : '';
+      if (!trimmed) continue;
+      const source = trimmed.split('').map((ch) => {
+        if (ch === ':' || ch === '：') return '[:：]';
+        if (/\s/.test(ch)) return '\\s*';
+        return escapeRegExp(ch);
+      }).join('\\s*');
+      try {
+        result = result.replace(new RegExp(source, 'g'), '');
+      } catch (e) {
+        // 理论上不会构造失败；单条出错时跳过，不影响其它清洗项
+      }
+    }
+
+    return result.trim() || null;
+  }
+
+  /** 字段上配置的剔除文案：新结构 removeText 数组，兼容早期的 stripPrefix 单值 */
+  function fieldRemoveText(field) {
+    if (Array.isArray(field.removeText) && field.removeText.length) return field.removeText;
+    return typeof field.stripPrefix === 'string' && field.stripPrefix.trim() ? [field.stripPrefix] : [];
+  }
+
   async function waitForFields(fields, timeout, visibleOnly, requireValue) {
     if (!fields.length) return [];
 
     const deadline = Date.now() + timeout;
     const findMissing = query => fields.filter(field => {
       const el = query(field.selector);
-      return !el || (requireValue && !hasFieldValue(readFieldValue(el, field.type, field.attr)));
+      return !el || (requireValue && !hasUsableValue(readFieldValue(el, field.type, field.attr)));
     });
     const query = visibleOnly ? queryVisibleField : requireValue ? deepQuery : safeQuery;
     for (;;) {
@@ -982,8 +1030,9 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
           }
 
           // 2. 等字段真正出现，而不是死等固定时长
-          // 点击取消补触发后，仍保留原来两轮等待的总时长，兼容慢加载弹层。
-          const waitTimeout = preActed ? (rule.preType === 'click' ? 3300 : 1800) : 1200;
+          // 点击型预交互后内容常带「假加载」延迟：掩码（***）先渲染，真实值
+          // 1~3 秒后才替换。因此点击后给到 5 秒窗口，掩码不计为就绪。
+          const waitTimeout = preActed ? (rule.preType === 'click' ? 5000 : 1800) : 1200;
           const missing = await waitForFields(selectorFields, waitTimeout, visibleOnly, preActed);
 
           // 3. 悬停可补触发一次；点击型开关重复点击可能关闭刚打开的弹层。
@@ -1017,15 +1066,26 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
               const el = visibleOnly ? queryVisibleField(field.selector) : deepQuery(field.selector);
               if (el) {
                 value = readFieldValue(el, field.type, field.attr);
-                if (preActed && !hasFieldValue(value)) {
-                  value = null;
-                  missingFields.push(field.name);
-                }
               } else {
                 missingFields.push(field.name);
               }
             } else {
               missingFields.push(field.name);
+            }
+
+            // 字段级「剔除文案」：抓到「达人微信号：abc123」时只留 abc123
+            const removeText = fieldRemoveText(field);
+            if (removeText.length) {
+              value = removeTextFragments(value, removeText);
+              // 整段被剔干净，同样算没抓到
+              if (value === null && !missingFields.includes(field.name)) missingFields.push(field.name);
+            }
+
+            // 预交互后仍是掩码，说明真实值没加载出来：宁可报缺失，
+            // 也不要把 *********** 当成数据写进飞书。
+            if (preActed && !hasUsableValue(value)) {
+              value = null;
+              if (!missingFields.includes(field.name)) missingFields.push(field.name);
             }
 
             extractedData[field.name] = value;

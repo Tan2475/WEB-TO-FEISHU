@@ -98,6 +98,120 @@
     .cfg-btn-primary:disabled { opacity: .5; cursor: not-allowed; }
     .cfg-btn-danger { background: #dc2626; border: 1px solid #dc2626; color: #fff; }
     .cfg-btn-danger:hover { background: #b91c1c; }
+
+    /* 字段行「抓取后清洗」：行尾图标 + 就地展开面板，默认收起，不干扰列表浏览 */
+    .field-clean-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      color: #9ca3af;
+      background: transparent;
+      cursor: pointer;
+      transition: color .15s, background-color .15s;
+      flex-shrink: 0;
+    }
+    .field-clean-btn:hover { color: #7c3aed; background: #f5f3ff; }
+    .field-clean-btn.is-active { color: #7c3aed; background: #ede9fe; }
+    /* 手写样式在 Tailwind 之后加载，需要自己保证 hidden 生效 */
+    .field-clean-btn.hidden { display: none; }
+    .field-clean-btn svg { width: 15px; height: 15px; }
+    .field-clean-count {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      border-radius: 999px;
+      background: #7c3aed;
+      color: #fff;
+      font-size: 10px;
+      line-height: 14px;
+      font-weight: 600;
+      text-align: center;
+    }
+    .field-clean-count[hidden] { display: none; }
+
+    .field-clean-panel {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px dashed #e5e7eb;
+      border-radius: 10px;
+      background: #f9fafb;
+    }
+    .field-clean-panel[hidden] { display: none; }
+    .clean-head {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .clean-title { font-size: 13px; font-weight: 600; color: #374151; }
+    .clean-hint { font-size: 11px; color: #9ca3af; }
+    .clean-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-height: 38px;
+      padding: 5px 8px;
+      background: #fff;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .clean-chips:focus-within { border-color: #a78bfa; box-shadow: 0 0 0 3px rgba(167, 139, 250, .18); }
+    .clean-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      max-width: 100%;
+      padding: 2px 2px 2px 8px;
+      border-radius: 6px;
+      background: #ede9fe;
+      color: #5b21b6;
+      font-size: 12px;
+      line-height: 18px;
+    }
+    .clean-chip-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 260px;
+    }
+    .clean-chip-x {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      border: 0;
+      background: transparent;
+      color: #7c3aed;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .clean-chip-x:hover { background: #ddd6fe; color: #4c1d95; }
+    .clean-input {
+      flex: 1 1 160px;
+      min-width: 140px;
+      padding: 3px 0;
+      border: 0;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+      color: #111827;
+      font-family: inherit;
+    }
+    .clean-tip { margin: 8px 0 0; font-size: 11px; line-height: 1.7; color: #9ca3af; }
   </style>
 </head>
 <body class="bg-gray-50 min-h-screen p-8 text-gray-800">
@@ -282,6 +396,7 @@
             <div class="col-span-3">提取类型</div>
           </div>
           <div class="w-7 shrink-0"></div>
+          <div class="w-7 shrink-0"></div>
         </div>
 
         <div class="fields-container space-y-2">
@@ -293,34 +408,50 @@
   </template>
 
   <template id="fieldTemplate">
-    <div class="field-item flex items-center space-x-3 bg-white p-3 rounded-lg border border-gray-200 transition-colors hover:border-gray-300 group">
-      <div class="flex-1 min-w-0 grid grid-cols-12 gap-3">
-        <div class="col-span-3">
-          <input type="text" class="field-name w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="例如：主页链接">
+    <div class="field-item bg-white p-3 rounded-lg border border-gray-200 transition-colors hover:border-gray-300 group">
+      <div class="flex items-center space-x-3">
+        <div class="flex-1 min-w-0 grid grid-cols-12 gap-3">
+          <div class="col-span-3">
+            <input type="text" class="field-name w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="例如：主页链接">
+          </div>
+          <div class="col-span-6 flex items-center space-x-2">
+            <input type="text" class="field-selector flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="CSS选择器，例如：a.profile-link">
+            <input type="hidden" class="field-region">
+            <button type="button" class="pick-field-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上点击选取目标元素">🎯 拾取</button>
+          </div>
+          <div class="col-span-3 space-y-2">
+            <select class="field-type w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition">
+              <option value="text">提取文本内容</option>
+              <option value="href">提取链接 (href)</option>
+              <option value="src">提取图片 (src)</option>
+              <option value="html">提取内部HTML</option>
+              <option value="value">提取表单值 (value)</option>
+              <option value="attr">提取属性 (attr)</option>
+              <option value="current_url">当前页面 URL (不使用选择器)</option>
+              <option value="module_screenshot">模块截图</option>
+              <option value="screenshot">自由框选截图</option>
+            </select>
+            <input type="text" class="field-attr hidden w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="属性名，如 data-id" title="要提取的属性名，例如 data-author-level、aria-label、title">
+          </div>
         </div>
-        <div class="col-span-6 flex items-center space-x-2">
-          <input type="text" class="field-selector flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="CSS选择器，例如：a.profile-link">
-          <input type="hidden" class="field-region">
-          <button type="button" class="pick-field-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上点击选取目标元素">🎯 拾取</button>
-        </div>
-        <div class="col-span-3 space-y-2">
-          <select class="field-type w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition">
-            <option value="text">提取文本内容</option>
-            <option value="href">提取链接 (href)</option>
-            <option value="src">提取图片 (src)</option>
-            <option value="html">提取内部HTML</option>
-            <option value="value">提取表单值 (value)</option>
-            <option value="attr">提取属性 (attr)</option>
-            <option value="current_url">当前页面 URL (不使用选择器)</option>
-            <option value="module_screenshot">模块截图</option>
-            <option value="screenshot">自由框选截图</option>
-          </select>
-          <input type="text" class="field-attr hidden w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="属性名，如 data-id" title="要提取的属性名，例如 data-author-level、aria-label、title">
-        </div>
+        <button type="button" class="field-clean-btn" title="抓取后剔除指定文案" aria-label="抓取后剔除指定文案" aria-expanded="false">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L15 12.414V19a1 1 0 01-.553.894l-4 2A1 1 0 019 21v-8.586L3.293 6.707A1 1 0 013 6V4z"></path></svg>
+          <span class="field-clean-count" hidden></span>
+        </button>
+        <button class="delete-field-btn shrink-0 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition p-1.5 opacity-60 group-hover:opacity-100" title="删除字段">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        </button>
       </div>
-      <button class="delete-field-btn shrink-0 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition p-1.5 opacity-60 group-hover:opacity-100" title="删除字段">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-      </button>
+      <div class="field-clean-panel" hidden>
+        <div class="clean-head">
+          <span class="clean-title">抓取后剔除文案</span>
+          <span class="clean-hint">按普通文字匹配，删除所有出现的位置</span>
+        </div>
+        <div class="clean-chips">
+          <input type="text" class="clean-input" placeholder="输入后按 Enter，如：粉丝">
+        </div>
+        <p class="clean-tip">匹配到的文字会从抓取结果中移除，中英文冒号视为相同。</p>
+      </div>
     </div>
   </template>
 

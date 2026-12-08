@@ -127,6 +127,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     return collected;
   }
 
+  /** 读取字段清洗面板里的剔除文案：已确认的标签 + 还没按 Enter 的输入 */
+  function collectRemoveText(panel) {
+    const values = Array.from(panel.querySelectorAll('.clean-chip'))
+      .map(chip => (chip.dataset.value || '').trim())
+      .filter(Boolean);
+    const pendingInput = panel.querySelector('.clean-input');
+    const pending = pendingInput ? pendingInput.value.trim() : '';
+    if (pending) values.push(pending);
+    return Array.from(new Set(values)).slice(0, 10);
+  }
+
   function getRuleDataFromElement(ruleBlock) {
     const name = ruleBlock.querySelector('.rule-name').value.trim();
     const url = ruleBlock.querySelector('.rule-url').value.trim();
@@ -143,6 +154,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const regionInput = fieldItem.querySelector('.field-region');
       const attrInput = fieldItem.querySelector('.field-attr');
       const attr = attrInput ? attrInput.value.trim() : '';
+      const cleanPanel = fieldItem.querySelector('.field-clean-panel');
+      const removeText = cleanPanel ? collectRemoveText(cleanPanel) : [];
 
       if (type === 'screenshot' || type === 'module_screenshot') {
         const region = parseRegionValue(regionInput ? regionInput.value : '');
@@ -158,7 +171,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 属性提取：选择器与属性名缺一不可，缺了就不落库，交由保存后的提示暴露
       if (type === 'attr') {
         if (fieldName && selector && attr) {
-          fields.push({ name: fieldName, selector, type, attr });
+          fields.push({ name: fieldName, selector, type, attr, ...(removeText.length ? { removeText } : {}) });
         } else if (fieldName) {
           incompleteAttrCount++;
         }
@@ -166,7 +179,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (fieldName && (selector || type === 'current_url')) {
-        fields.push({ name: fieldName, selector, type });
+        fields.push({ name: fieldName, selector, type, ...(removeText.length ? { removeText } : {}) });
       }
     });
     return { name, url, tabSelector, preSelector, preType, matchField, fields };
@@ -290,12 +303,106 @@ document.addEventListener('DOMContentLoaded', async () => {
     const regionInput = clone.querySelector('.field-region');
     const attrInput = clone.querySelector('.field-attr');
     const pickFieldBtn = clone.querySelector('.pick-field-btn');
+    const cleanBtn = clone.querySelector('.field-clean-btn');
+    const cleanPanel = clone.querySelector('.field-clean-panel');
+    const cleanChips = clone.querySelector('.clean-chips');
+    const cleanInput = clone.querySelector('.clean-input');
+    const cleanCount = clone.querySelector('.field-clean-count');
 
     if (fieldData.name) nameInput.value = fieldData.name;
     if (fieldData.selector) selectorInput.value = fieldData.selector;
     if (fieldData.type) typeSelect.value = fieldData.region?.mode === 'module' ? 'module_screenshot' : fieldData.type;
     if (fieldData.region) regionInput.value = JSON.stringify(fieldData.region);
     if (attrInput && fieldData.attr) attrInput.value = fieldData.attr;
+
+    // ==== 抓取后剔除文案：标签式输入，默认收起，仅在改过类型或已配置时露出 ====
+    const readChips = () => Array.from(cleanChips.querySelectorAll('.clean-chip'))
+      .map(chip => (chip.dataset.value || '').trim())
+      .filter(Boolean);
+
+    const syncCleanState = () => {
+      const count = readChips().length;
+      cleanBtn.classList.toggle('is-active', count > 0);
+      cleanCount.textContent = String(count);
+      cleanCount.hidden = count === 0;
+      if (typeof cleanBtn.setAttribute === 'function') {
+        cleanBtn.setAttribute('aria-expanded', String(!cleanPanel.hidden));
+      }
+    };
+
+    const addCleanChip = (raw) => {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) return;
+      if (readChips().includes(text)) return;
+      if (readChips().length >= 10) return;
+
+      const chip = document.createElement('span');
+      chip.className = 'clean-chip';
+      chip.dataset.value = text;
+      const label = document.createElement('span');
+      label.className = 'clean-chip-label';
+      label.textContent = text;
+      label.title = text;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'clean-chip-x';
+      remove.setAttribute('aria-label', `移除「${text}」`);
+      remove.textContent = '×';
+      remove.addEventListener('click', () => {
+        chip.remove();
+        syncCleanState();
+      });
+      chip.appendChild(label);
+      chip.appendChild(remove);
+      // 测试环境的精简 DOM 没有 insertBefore，退化为 appendChild
+      if (typeof cleanChips.insertBefore === 'function') {
+        cleanChips.insertBefore(chip, cleanInput);
+      } else {
+        cleanChips.appendChild(chip);
+      }
+      syncCleanState();
+    };
+
+    const commitCleanInput = () => {
+      const raw = cleanInput.value;
+      // 支持一次粘贴多个（逗号/顿号/分号分隔）
+      raw.split(/[,，、;；]/).forEach(part => addCleanChip(part));
+      cleanInput.value = '';
+    };
+
+    if (cleanBtn && cleanPanel) {
+      cleanBtn.addEventListener('click', () => {
+        cleanPanel.hidden = !cleanPanel.hidden;
+        syncCleanState();
+        if (!cleanPanel.hidden && typeof cleanInput.focus === 'function') cleanInput.focus();
+      });
+      cleanInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ',' || e.key === '，' || e.key === '、' || e.key === ';' || e.key === '；') {
+          e.preventDefault();
+          commitCleanInput();
+        } else if (e.key === 'Backspace' && !cleanInput.value) {
+          const chips = Array.from(cleanChips.querySelectorAll('.clean-chip'));
+          if (chips.length) {
+            chips[chips.length - 1].remove();
+            syncCleanState();
+          }
+        } else if (e.key === 'Escape') {
+          cleanPanel.hidden = true;
+          syncCleanState();
+          cleanBtn.focus();
+        }
+      });
+      cleanInput.addEventListener('blur', () => {
+        if (cleanInput.value.trim()) commitCleanInput();
+      });
+
+      // 兼容 v7 早期的单值 stripPrefix
+      const initial = Array.isArray(fieldData.removeText) && fieldData.removeText.length
+        ? fieldData.removeText
+        : fieldData.stripPrefix ? [fieldData.stripPrefix] : [];
+      initial.forEach(addCleanChip);
+      syncCleanState();
+    }
 
     const readRegion = () => parseRegionValue(regionInput.value);
 
@@ -344,6 +451,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       // 属性名输入框只在「提取属性」下出现；切换类型时保留已填内容，避免误清空
       if (attrInput) attrInput.classList.toggle('hidden', type !== 'attr');
+
+      // 截图没有文本可清洗：隐藏入口并收起面板，已填内容保留，切回文本类型仍在
+      const isShot = type === 'screenshot' || type === 'module_screenshot';
+      if (cleanBtn) cleanBtn.classList.toggle('hidden', isShot);
+      if (isShot && cleanPanel) {
+        cleanPanel.hidden = true;
+        syncCleanState();
+      }
       if (type === 'attr') selectorInput.placeholder = 'CSS选择器，例如：[data-author-level]';
     };
 

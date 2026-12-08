@@ -3,9 +3,34 @@
 // 全部为纯函数，不依赖 DOM，便于在 options 页复用与后续单测。
 
 const CONFIG_SCHEMA = 'web-to-feishu-config';
-// v6 引入 attr 字段类型；旧版本扩展不认识该类型，会把它降级成 text 静默抓错，故要求 v6 才允许导入。
-const CONFIG_SCHEMA_VERSION = 6;
+// v7 引入 removeText（抓取后剔除指定文案，兼容早期的 stripPrefix）；v6 引入 attr（属性提取）。
+// 旧版本扩展不认识这些字段会静默按默认行为抓取，故要求对应版本才允许导入。
+const CONFIG_SCHEMA_VERSION = 7;
 const CONFIG_FIELD_TYPES = ['text', 'href', 'src', 'html', 'value', 'attr', 'current_url', 'screenshot'];
+
+// 剔除文案是普通文本，单条最长 120 字、每条字段最多 10 条，足够覆盖标签、单位这类场景
+const REMOVE_TEXT_MAX_LENGTH = 120;
+const REMOVE_TEXT_MAX_ITEMS = 10;
+
+/** 归一化字段的剔除文案列表；兼容 v7 早期单值 stripPrefix */
+function normalizeRemoveText(rawField) {
+  if (!rawField || typeof rawField !== 'object') return [];
+  const raw = Array.isArray(rawField.removeText)
+    ? rawField.removeText
+    : typeof rawField.stripPrefix === 'string' ? [rawField.stripPrefix] : [];
+
+  const seen = new Set();
+  const list = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim();
+    if (!text || text.length > REMOVE_TEXT_MAX_LENGTH || seen.has(text)) continue;
+    seen.add(text);
+    list.push(text);
+    if (list.length >= REMOVE_TEXT_MAX_ITEMS) break;
+  }
+  return list;
+}
 
 // HTML 属性名：字母/下划线/冒号开头，允许字母数字与 - _ : .；data-*、aria-* 均在此范围
 const ATTR_NAME_RE = /^[a-zA-Z_:][-a-zA-Z0-9_:.]{0,127}$/;
@@ -30,8 +55,9 @@ function buildConfigPayload(options) {
 
   const payload = {
     schema: CONFIG_SCHEMA,
-    // 属性提取要求 v6；模块截图、规则页签、截图页签恢复、匹配字段分别要求 v5 / v4 / v3 / v2。
-    schemaVersion: Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.type === 'attr'))
+    // 剔除文案要求 v7；属性提取要求 v6；模块截图、规则页签、截图页签恢复、匹配字段分别要求 v5 / v4 / v3 / v2。
+    schemaVersion: Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => normalizeRemoveText(field).length))
+      ? 7 : Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.type === 'attr'))
       ? 6 : Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.region?.mode === 'module'))
       ? 5 : Array.isArray(rules) && rules.some(rule => typeof rule.tabSelector === 'string' && rule.tabSelector.trim())
       ? 4 : Array.isArray(rules) && rules.some(rule => rule.fields?.some(field => field.region?.tabSelectors?.length))
@@ -133,6 +159,8 @@ function normalizeConfigField(rawField) {
 
   const type = CONFIG_FIELD_TYPES.includes(rawField.type) ? rawField.type : 'text';
   const selector = typeof rawField.selector === 'string' ? rawField.selector.trim() : '';
+  // 只在用户真的填了才带上，避免旧配置的字段结构平白多出一个空属性
+  const removeText = normalizeRemoveText(rawField);
 
   if (type === 'screenshot') {
     const region = normalizeRegion(rawField.region);
@@ -140,7 +168,7 @@ function normalizeConfigField(rawField) {
   }
 
   if (type === 'current_url') {
-    return { name, selector: '', type };
+    return { name, selector: '', type, ...(removeText.length ? { removeText } : {}) };
   }
 
   // 其余类型没有选择器就是废字段
@@ -148,10 +176,12 @@ function normalizeConfigField(rawField) {
 
   // 属性提取必须同时给出合法属性名，否则等同于抓不到值，直接丢弃
   if (type === 'attr') {
-    return isValidAttrName(rawField.attr) ? { name, selector, type, attr: rawField.attr.trim() } : null;
+    return isValidAttrName(rawField.attr)
+      ? { name, selector, type, attr: rawField.attr.trim(), ...(removeText.length ? { removeText } : {}) }
+      : null;
   }
 
-  return { name, selector, type };
+  return { name, selector, type, ...(removeText.length ? { removeText } : {}) };
 }
 
 function normalizeCredentials(raw) {

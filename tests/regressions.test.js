@@ -117,7 +117,7 @@ test('imported dimensions must remain positive finite numbers after rounding', (
   assert.equal(context.normalizeRegion({ width: 50, height: 50, docX: 0, docY: 0 }).docX, 0);
 });
 
-function contentClient({ shadow = false, lateRoot = false, revealAt = 1000, preAt = 0, enabledAt = 0, fieldAt = null } = {}) {
+function contentClient({ shadow = false, lateRoot = false, revealAt = 1000, preAt = 0, enabledAt = 0, fieldAt = null, mask = '' } = {}) {
   let listener, clock = 0, clicks = 0, hovers = 0, opened = false, added = false;
   const pre = {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 20, height: 20 }),
@@ -133,7 +133,7 @@ function contentClient({ shadow = false, lateRoot = false, revealAt = 1000, preA
     document: {
       querySelector: s => {
         if (!shadow && s === '#pre' && clock >= preAt) return pre;
-        if (s === '#field' && fieldAt !== null) return { innerText: opened && clock >= fieldAt ? '已加载' : '' };
+        if (s === '#field' && fieldAt !== null) return { innerText: opened && clock >= fieldAt ? '已加载' : mask };
         return null;
       },
       querySelectorAll: () => shadow ? [{ shadowRoot: root1 }, ...(added ? [{ shadowRoot: root2 }] : [])] : []
@@ -178,6 +178,23 @@ test('pre-action extraction waits for a present field to acquire its value', asy
   const client = contentClient({ fieldAt: 1700 });
   const result = await client.extract();
   assert.equal(result.data.字段, '已加载');
+  assert.equal(client.state().clicks, 1);
+});
+
+test('placeholder mask after click is not treated as a loaded value', async () => {
+  // 达人主页：点击「显示微信号」后先渲染 ***********，一两秒后才换成真实值
+  const client = contentClient({ fieldAt: 2700, mask: '达人微信号：***********' });
+  const result = await client.extract();
+  assert.equal(result.data.字段, '已加载');
+  assert.equal(result.missing.length, 0);
+  assert.equal(client.state().clicks, 1);
+});
+
+test('mask that never clears is reported missing instead of writing asterisks', async () => {
+  const client = contentClient({ fieldAt: Infinity, mask: '达人微信号：***********' });
+  const result = await client.extract();
+  assert.equal(result.data.字段, null);
+  assert.ok(result.missing.includes('字段'));
   assert.equal(client.state().clicks, 1);
 });
 
