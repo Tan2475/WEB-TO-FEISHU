@@ -362,8 +362,66 @@ function normalizeUrlFieldValue(value) {
 /**
  * 读取多维表格字段类型映射，供写入前按字段类型做值适配。
  * 读不到 schema 时返回空 Map，退化为原行为，不影响正常写入。
+ *
+ * schema 几乎不变，却原本每次写入都要重新分页拉取；这里加两层缓存：
+ * 内存层跟随 Service Worker 生命周期，storage.session 层跨 Worker 重启保留、浏览器关闭即清空。
+ * 缓存读写失败只影响速度，一律吞掉异常。
  */
+const FIELD_MAP_CACHE_PREFIX = 'FEISHU_BITABLE_FIELD_MAP:';
+const FIELD_MAP_TTL = 10 * 60 * 1000;
+const fieldMapMemory = new Map();
+
+function sessionStorageAvailable() {
+  try {
+    return typeof chrome !== 'undefined' && !!chrome.storage && !!chrome.storage.session;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readCachedFieldMap(cacheKey) {
+  return new Promise((resolve) => {
+    if (!sessionStorageAvailable()) {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.storage.session.get([cacheKey], (result) => {
+        clearRuntimeError();
+        const entry = result && result[cacheKey];
+        if (!entry || !(entry.expireAt > Date.now()) || !Array.isArray(entry.fields)) {
+          resolve(null);
+          return;
+        }
+        resolve({ fields: new Map(entry.fields), expireAt: entry.expireAt });
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+function writeCachedFieldMap(cacheKey, fields, expireAt) {
+  if (!sessionStorageAvailable()) return;
+  try {
+    chrome.storage.session.set({ [cacheKey]: { expireAt, fields: [...fields] } }, clearRuntimeError);
+  } catch (e) {
+    // 忽略
+  }
+}
+
 async function fetchBitableFieldMap(accessToken, appToken, tableId) {
+  const cacheKey = `${FIELD_MAP_CACHE_PREFIX}${appToken}|${tableId}`;
+  const now = Date.now();
+  const cached = fieldMapMemory.get(cacheKey);
+  if (cached && cached.expireAt > now) return cached.fields;
+
+  const stored = await readCachedFieldMap(cacheKey);
+  if (stored) {
+    fieldMapMemory.set(cacheKey, stored);
+    return stored.fields;
+  }
+
   const fields = new Map();
   let pageToken = '';
   const seen = new Set();
@@ -386,6 +444,12 @@ async function fetchBitableFieldMap(accessToken, appToken, tableId) {
     } while (true);
   } catch (e) {
     return fields;
+  }
+  // 只有真正拿到 schema 才缓存；空 Map（无权限、读失败）下次继续重试，避免把一次故障固化整个 TTL
+  if (fields.size > 0) {
+    const entry = { fields, expireAt: now + FIELD_MAP_TTL };
+    fieldMapMemory.set(cacheKey, entry);
+    writeCachedFieldMap(cacheKey, fields, entry.expireAt);
   }
   return fields;
 }
@@ -566,6 +630,10 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     if (!parsed.tableId) throw new Error('多维表格URL缺少 table 参数。');
 
     const recordsUrl = `https://open.feishu.cn/open-apis/bitable/v1/apps/${parsed.token}/tables/${parsed.tableId}/records`;
+    // 字段 schema 与匹配查找互不依赖，同时发出；schema 命中缓存时几乎不占时间
+    const fieldMapPromise = Object.keys(recordData).length > 0
+      ? fetchBitableFieldMap(accessToken, parsed.token, parsed.tableId)
+      : Promise.resolve(null);
     if (matchField) report({ stage: 'match', label: `正在查找「${matchField}」匹配记录…` });
     const recordId = matchField ? await findBitableRecord(accessToken, recordsUrl, matchField, matchValue) : null;
 
@@ -576,8 +644,7 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
 
     // 超链接列必须先转成 { link, text }，否则纯文本会被飞书判为 URLFieldConvFail 而整条失败。
     if (Object.keys(fields).length > 0) {
-      const fieldMap = await fetchBitableFieldMap(accessToken, parsed.token, parsed.tableId);
-      adaptUrlFields(fields, fieldMap, warnings);
+      adaptUrlFields(fields, await fieldMapPromise, warnings);
     }
 
     const uploadTotal = Object.keys(screenshots).length;
@@ -780,15 +847,36 @@ function matchesFieldValue(value, expected) {
   return actual === expected || comparableFieldValue(value, true, true) === expected;
 }
 
+/**
+ * 在多维表格里查找匹配字段的记录，返回 record_id（没有则为 null）。
+ *
+ * 走「查询记录」接口在服务端按字段精确过滤，只返回命中记录，不再逐页拉取整张表：
+ * 原先 N 条记录要 ⌈N/500⌉ 次串行请求并下载全部字段，现在通常一次请求即完成。
+ * filter 用结构化条件而非公式字符串，字段名和值里有引号、方括号也不需要转义。
+ * 命中结果仍用本地比对复核一遍：服务端「等于」语义若比本地宽松（如忽略大小写），多返回的记录在这里被剔除。
+ */
 async function findBitableRecord(accessToken, recordsUrl, fieldName, matchValue) {
+  const searchUrl = `${recordsUrl}/search`;
+  const body = {
+    filter: {
+      conjunction: 'and',
+      conditions: [{ field_name: fieldName, operator: 'is', value: [matchValue] }]
+    },
+    page_size: 500
+  };
   let recordId = null;
   let pageToken = '';
   const seen = new Set();
   do {
-    const url = new URL(recordsUrl);
-    url.searchParams.set('page_size', '500');
-    if (pageToken) url.searchParams.set('page_token', pageToken);
-    const response = await fetch(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (pageToken) body.page_token = pageToken;
+    const response = await fetch(searchUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
     const result = await response.json();
     if (result.code !== 0 || !Array.isArray(result.data?.items)) {
       throw apiError('查找匹配记录失败', result, '响应数据无效');
@@ -807,26 +895,34 @@ async function findBitableRecord(accessToken, recordsUrl, fieldName, matchValue)
   return recordId;
 }
 
+// 匹配列按 5000 行分块读取（接口单次上限），各块互不依赖，以有限并发同时发出；
+// 全部到手后再统一判重，语义与顺序扫描一致，但等待时间不再随块数线性叠加。
+const SHEET_SCAN_CHUNK = 5000;
+const SHEET_SCAN_CONCURRENCY = 4;
+
 // rowCount 复用已取到的子表元数据，避免重复请求 sheets/query。
 async function findSheetRow(accessToken, token, sheetId, columnIndex, matchValue, rowCount) {
   if (columnIndex < 0) throw new Error('匹配字段不在电子表格表头中。');
   const headers = { Authorization: `Bearer ${accessToken}` };
   if (!Number.isInteger(rowCount) || rowCount < 1) throw new Error('无法读取匹配工作表行数，数据尚未写入。');
   const column = columnLetter(columnIndex);
-  let matchedRow = null;
-  for (let start = 2; start <= rowCount; start += 5000) {
-    const range = `${sheetId}!${column}${start}:${column}${Math.min(start + 4999, rowCount)}`;
+  const matchedRows = [];
+  const chunkStarts = [];
+  for (let start = 2; start <= rowCount; start += SHEET_SCAN_CHUNK) chunkStarts.push(start);
+
+  await runWithConcurrency(chunkStarts.map(start => async () => {
+    const range = `${sheetId}!${column}${start}:${column}${Math.min(start + SHEET_SCAN_CHUNK - 1, rowCount)}`;
     const result = await (await fetch(`https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/${token}/values/${range}?valueRenderOption=UnformattedValue`, { headers })).json();
     if (result.code !== 0 || !result.data?.valueRange) throw apiError('读取匹配列失败', result, '响应数据无效');
     const rows = result.data.valueRange.values || [];
     if (!Array.isArray(rows)) throw new Error('读取匹配列失败：响应数据无效。');
     rows.forEach((row, index) => {
-      if (!matchesFieldValue(row?.[0], matchValue)) return;
-      if (matchedRow) throw new Error('匹配字段存在多行相同值，请先处理重复数据。');
-      matchedRow = start + index;
+      if (matchesFieldValue(row?.[0], matchValue)) matchedRows.push(start + index);
     });
-  }
-  return matchedRow;
+  }), SHEET_SCAN_CONCURRENCY);
+
+  if (matchedRows.length > 1) throw new Error('匹配字段存在多行相同值，请先处理重复数据。');
+  return matchedRows.length ? matchedRows[0] : null;
 }
 
 if (typeof self !== 'undefined') {

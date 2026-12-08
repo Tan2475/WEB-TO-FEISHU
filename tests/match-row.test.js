@@ -14,6 +14,8 @@ function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, 
   headers = ['ID', '标题', '备注', '截图'], sheetMeta = null, block = null, chromeGlobal = null,
   fieldSchema = [] } = {}) {
   const requests = [], writes = [];
+  // 记录同一时刻在途的请求数峰值，用来断言分块读取 / schema 与匹配查找确实是并发发出的
+  let inFlight = 0, maxInFlight = 0;
   const context = load('shared/feishu.js', {
     ...(chromeGlobal ? { chrome: chromeGlobal } : {}),
     fetch: async (url, options = {}) => {
@@ -21,6 +23,8 @@ function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, 
     const body = options.body && typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
     const request = { url, method, body };
     requests.push(request);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
     let data;
     if (url.includes('/auth/')) data = { tenant_access_token: 'mock' };
     else if (url.includes('/sheets/query')) data = { sheets: [sheetMeta ||
@@ -30,13 +34,14 @@ function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, 
       const range = decodeURIComponent(url.split('/values/')[1]);
       if (/!A1:[A-Z]+1$/.test(range)) data = { valueRange: { values: [headers] } };
       else {
-        if (failRead) return { json: async () => ({ code: 1, msg: '读取失败' }) };
+        if (failRead) return { json: async () => { inFlight--; return { code: 1, msg: '读取失败' }; } };
         const start = Number(/!A(\d+)/.exec(range)[1]);
         data = { valueRange: { values: rows.slice(start - 2, start - 2 + 5000) } };
       }
-    } else if (method === 'GET' && url.includes('/records')) {
-      if (failRead) return { json: async () => ({ code: 1, msg: '读取失败' }) };
-      const page = Number(new URL(url).searchParams.get('page_token') || 0);
+    } else if (method === 'POST' && url.includes('/records/search')) {
+      // 「查询记录」接口：按请求体里的结构化 filter 返回命中记录，分页游标也在请求体里
+      if (failRead) return { json: async () => { inFlight--; return { code: 1, msg: '读取失败' }; } };
+      const page = Number(body.page_token || 0);
       data = { items: pages[page] || [], has_more: page + 1 < pages.length, page_token: String(page + 1) };
     } else if (url.includes('/upload_all')) data = { file_token: 'image-token' };
     else if (url.includes('/metainfo')) data = { sheets: [{ sheetId: 's1', ...(block ? { blockInfo: block } : {}) }] };
@@ -44,10 +49,10 @@ function client({ type = 'sheets', rows = [['key']], pages = [], rowCount = 10, 
       writes.push(request);
       data = url.includes('/records') ? { record: { record_id: 'rec1' } } : { updates: { updatedRange: 's1!A8:D8' } };
     }
-    return { json: async () => ({ code: 0, data, tenant_access_token: 'mock' }) };
+    return { json: async () => { inFlight--; return { code: 0, data, tenant_access_token: 'mock' }; } };
     }
   });
-  return { requests, writes, run: (record = { ID: 'key', 标题: '新标题' }, shots = {}, matchField = 'ID', options) =>
+  return { requests, writes, maxInFlight: () => maxInFlight, run: (record = { ID: 'key', 标题: '新标题' }, shots = {}, matchField = 'ID', options) =>
     context.appendToFeishu('mock', 'mock', `https://example.feishu.cn/${type}/token?sheet=s1&table=tbl1`, record, shots, matchField, options) };
 }
 
@@ -429,4 +434,128 @@ test('bitable write keeps raw values when no field schema is available', async (
   const c = client({ type: 'base', pages: [[]], fieldSchema: [] });
   await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' }, {}, '');
   assert.equal(c.writes[0].body.fields['主页链接'], 'https://www.douyin.com/user/abc');
+});
+
+// ==== 匹配查找：服务端过滤 + 字段 schema 缓存 / 并行 ====
+
+test('bitable match filters on the server instead of scanning the whole table', async () => {
+  const c = client({ type: 'base', pages: [[{ record_id: 'target', fields: { ID: 'key' } }]] });
+  const result = await c.run({ ID: 'key', 标题: '新标题' });
+  assert.equal(result.operation, 'updated');
+  const lookups = c.requests.filter(r => r.url.includes('/records/search'));
+  assert.equal(lookups.length, 1);
+  assert.equal(lookups[0].method, 'POST');
+  assert.deepEqual(lookups[0].body, {
+    filter: { conjunction: 'and', conditions: [{ field_name: 'ID', operator: 'is', value: ['key'] }] },
+    page_size: 500
+  });
+  // 不再逐页 GET 整张表
+  assert.equal(c.requests.filter(r => r.method === 'GET' && /\/records(\?|$)/.test(r.url)).length, 0);
+});
+
+test('bitable match keeps paginating the filtered search through page_token in the body', async () => {
+  const c = client({ type: 'base', pages: [
+    [{ record_id: 'other', fields: { ID: 'other' } }],
+    [{ record_id: 'target', fields: { ID: 'key' } }]
+  ] });
+  assert.equal((await c.run()).operation, 'updated');
+  const lookups = c.requests.filter(r => r.url.includes('/records/search'));
+  assert.equal(lookups.length, 2);
+  assert.equal(Object.hasOwn(lookups[0].body, 'page_token'), false);
+  assert.equal(lookups[1].body.page_token, '1');
+});
+
+test('bitable match drops server hits that fail local verification', async () => {
+  // 服务端「等于」若忽略大小写会多返回 KEY；本地比对区分大小写，不能把它当成命中去更新
+  const c = client({ type: 'base', pages: [[{ record_id: 'loose', fields: { ID: 'KEY' } }]] });
+  const result = await c.run({ ID: 'key', 标题: '新标题' });
+  assert.equal(result.operation, 'created');
+  assert.equal(c.writes.length, 1);
+  assert.equal(c.writes[0].method, 'POST');
+});
+
+test('bitable fetches the field schema in parallel with the match lookup', async () => {
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [{ field_name: '主页链接', type: 15, ui_type: 'Url' }] });
+  await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(c.requests.filter(r => r.url.includes('/records/search')).length, 1);
+  assert.equal(c.requests.filter(r => r.url.includes('/fields')).length, 1);
+  assert.ok(c.maxInFlight() >= 2, `schema 与匹配查找应同时在途，峰值 ${c.maxInFlight()}`);
+});
+
+// storage.session 桩：local 与 session 共用一个字典，靠键名区分
+function sessionChrome(initial = {}) {
+  const store = { ...initial };
+  const get = keys => { const out = {}; for (const key of keys) if (Object.hasOwn(store, key)) out[key] = store[key]; return out; };
+  return {
+    storage: {
+      local: { get(keys, cb) { cb(get(keys)); }, set(values, cb) { Object.assign(store, values); if (cb) cb(); } },
+      session: { get(keys, cb) { cb(get(keys)); }, set(values, cb) { Object.assign(store, values); if (cb) cb(); } }
+    },
+    runtime: { get lastError() { return undefined; } }
+  };
+}
+
+const urlSchema = [{ field_name: '主页链接', type: 15, ui_type: 'Url' }];
+const linkValue = { link: 'https://www.douyin.com/user/abc', text: 'https://www.douyin.com/user/abc' };
+const fieldMapKey = 'FEISHU_BITABLE_FIELD_MAP:token|tbl1';
+
+test('bitable field schema is fetched once per table and survives a service worker restart', async () => {
+  const chromeGlobal = sessionChrome();
+  const first = client({ type: 'base', pages: [[]], fieldSchema: urlSchema, chromeGlobal });
+  await first.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.deepEqual(first.writes[0].body.fields['主页链接'], linkValue);
+  // 新上下文相当于 Service Worker 重启：内存缓存为空，应命中 storage.session 而不是再次请求
+  const second = client({ type: 'base', pages: [[]], fieldSchema: urlSchema, chromeGlobal });
+  await second.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(first.requests.filter(r => r.url.includes('/fields')).length, 1);
+  assert.equal(second.requests.filter(r => r.url.includes('/fields')).length, 0);
+  assert.deepEqual(second.writes[0].body.fields['主页链接'], linkValue);
+});
+
+test('fresh field schema cache is used without hitting the server', async () => {
+  const chromeGlobal = sessionChrome({ [fieldMapKey]: { expireAt: Date.now() + 60_000, fields: [['主页链接', urlSchema[0]]] } });
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [], chromeGlobal });
+  await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(c.requests.filter(r => r.url.includes('/fields')).length, 0);
+  assert.deepEqual(c.writes[0].body.fields['主页链接'], linkValue);
+});
+
+test('expired field schema cache is refreshed from the server', async () => {
+  const chromeGlobal = sessionChrome({ [fieldMapKey]: { expireAt: Date.now() - 1_000, fields: [['主页链接', urlSchema[0]]] } });
+  // 服务端现在说这是文本列：以服务端为准，不再按超链接归一化
+  const c = client({ type: 'base', pages: [[]], fieldSchema: [{ field_name: '主页链接', type: 1, ui_type: 'Text' }], chromeGlobal });
+  await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(c.requests.filter(r => r.url.includes('/fields')).length, 1);
+  assert.equal(c.writes[0].body.fields['主页链接'], 'https://www.douyin.com/user/abc');
+});
+
+test('an empty field schema is not cached, so a later successful fetch is picked up', async () => {
+  const chromeGlobal = sessionChrome();
+  await client({ type: 'base', pages: [[]], fieldSchema: [], chromeGlobal })
+    .run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  const second = client({ type: 'base', pages: [[]], fieldSchema: urlSchema, chromeGlobal });
+  await second.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(second.requests.filter(r => r.url.includes('/fields')).length, 1);
+  assert.deepEqual(second.writes[0].body.fields['主页链接'], linkValue);
+});
+
+test('field schema cache failures never block the write', async () => {
+  const chromeGlobal = sessionChrome();
+  chromeGlobal.storage.session.get = () => { throw new Error('session storage unavailable'); };
+  const c = client({ type: 'base', pages: [[]], fieldSchema: urlSchema, chromeGlobal });
+  const result = await c.run({ ID: 'key', 主页链接: 'https://www.douyin.com/user/abc' });
+  assert.equal(result.operation, 'created');
+  assert.deepEqual(c.writes[0].body.fields['主页链接'], linkValue);
+});
+
+test('sheet match reads independent chunks concurrently and still detects duplicates across chunks', async () => {
+  const rows = Array.from({ length: 10001 }, () => []);
+  rows[2] = ['key'];
+  rows[5002] = ['key'];
+  const c = client({ rows, rowCount: 10001 });
+  await assert.rejects(c.run(), /多行|多条/);
+  assert.equal(c.writes.length, 0);
+  const chunkReads = c.requests.filter(r => /!A\d+:A\d+/.test(decodeURIComponent(r.url.split('/values/')[1] || '')));
+  assert.equal(chunkReads.length, 2);
+  assert.ok(c.maxInFlight() >= 2, `分块读取应同时在途，峰值 ${c.maxInFlight()}`);
 });
