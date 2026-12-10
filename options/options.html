@@ -2,275 +2,231 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>🚀 Scrape to Feishu Options</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web to Feishu · 抓取规则配置中心</title>
   <link rel="stylesheet" href="../dist/tailwind.css">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-
-    /* 导入导出模态：手写样式，不依赖 Tailwind 产物，避免改完页面还要重新构建 */
-    .cfg-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(17, 24, 39, 0.55);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 60;
-    }
-    .cfg-overlay[hidden] { display: none; }
-    .cfg-modal {
-      background: #fff;
-      border-radius: 16px;
-      width: 100%;
-      max-width: 460px;
-      padding: 24px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
-      max-height: 90vh;
-      overflow-y: auto;
-    }
-    .cfg-title {
-      font-size: 18px;
-      font-weight: 700;
-      color: #111827;
-      margin: 0 0 12px;
-    }
-    .cfg-meta {
-      font-size: 13px;
-      line-height: 1.7;
-      color: #4b5563;
-      margin: 0 0 12px;
-      word-break: break-all;
-    }
-    .cfg-check {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 12px;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      cursor: pointer;
-      transition: border-color .15s, background-color .15s;
-    }
-    .cfg-check:hover { border-color: #d1d5db; }
-    .cfg-check:has(input:checked) { border-color: #f59e0b; background: #fffbeb; }
-    .cfg-check input { margin-top: 3px; flex-shrink: 0; }
-    .cfg-check strong { display: block; font-size: 14px; color: #111827; font-weight: 600; }
-    .cfg-check-desc { display: block; font-size: 12px; line-height: 1.6; color: #6b7280; margin-top: 2px; }
-    .cfg-check.is-disabled { opacity: .55; cursor: not-allowed; }
-    .cfg-file {
-      font-size: 12px;
-      color: #6b7280;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      margin: 10px 0 0;
-      word-break: break-all;
-    }
-    .cfg-warn {
-      background: #fffbeb;
-      border: 1px solid #fde68a;
-      border-radius: 10px;
-      padding: 10px 12px;
-      font-size: 12px;
-      line-height: 1.7;
-      color: #92400e;
-      margin: 0 0 12px;
-    }
-    .cfg-warn[hidden] { display: none; }
-    .cfg-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-      margin-top: 20px;
-    }
-    .cfg-btn {
-      font-size: 14px;
-      font-weight: 500;
-      padding: 8px 16px;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background-color .15s, border-color .15s;
-      font-family: inherit;
-    }
-    .cfg-btn-ghost { background: #fff; border: 1px solid #d1d5db; color: #374151; }
-    .cfg-btn-ghost:hover { background: #f9fafb; }
-    .cfg-btn-primary { background: #111827; border: 1px solid #111827; color: #fff; }
-    .cfg-btn-primary:hover { background: #000; }
-    .cfg-btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-    .cfg-btn-danger { background: #dc2626; border: 1px solid #dc2626; color: #fff; }
-    .cfg-btn-danger:hover { background: #b91c1c; }
-
-    /* 字段行「抓取后清洗」：行尾图标 + 就地展开面板，默认收起，不干扰列表浏览 */
-    .field-clean-btn {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
-      color: #9ca3af;
-      background: transparent;
-      cursor: pointer;
-      transition: color .15s, background-color .15s;
-      flex-shrink: 0;
-    }
-    .field-clean-btn:hover { color: #7c3aed; background: #f5f3ff; }
-    .field-clean-btn.is-active { color: #7c3aed; background: #ede9fe; }
-    /* 手写样式在 Tailwind 之后加载，需要自己保证 hidden 生效 */
-    .field-clean-btn.hidden { display: none; }
-    .field-clean-btn svg { width: 15px; height: 15px; }
-    .field-clean-count {
-      position: absolute;
-      top: -3px;
-      right: -3px;
-      min-width: 14px;
-      height: 14px;
-      padding: 0 3px;
-      border-radius: 999px;
-      background: #7c3aed;
-      color: #fff;
-      font-size: 10px;
-      line-height: 14px;
-      font-weight: 600;
-      text-align: center;
-    }
-    .field-clean-count[hidden] { display: none; }
-
-    .field-clean-panel {
-      margin-top: 12px;
-      padding: 12px;
-      border: 1px dashed #e5e7eb;
-      border-radius: 10px;
-      background: #f9fafb;
-    }
-    .field-clean-panel[hidden] { display: none; }
-    .clean-head {
-      display: flex;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-    .clean-title { font-size: 13px; font-weight: 600; color: #374151; }
-    .clean-hint { font-size: 11px; color: #9ca3af; }
-    .clean-chips {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      min-height: 38px;
-      padding: 5px 8px;
-      background: #fff;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      transition: border-color .15s, box-shadow .15s;
-    }
-    .clean-chips:focus-within { border-color: #a78bfa; box-shadow: 0 0 0 3px rgba(167, 139, 250, .18); }
-    .clean-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      max-width: 100%;
-      padding: 2px 2px 2px 8px;
-      border-radius: 6px;
-      background: #ede9fe;
-      color: #5b21b6;
-      font-size: 12px;
-      line-height: 18px;
-    }
-    .clean-chip-label {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 260px;
-    }
-    .clean-chip-x {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 16px;
-      height: 16px;
-      border-radius: 4px;
-      border: 0;
-      background: transparent;
-      color: #7c3aed;
-      font-size: 13px;
-      line-height: 1;
-      cursor: pointer;
-      font-family: inherit;
-    }
-    .clean-chip-x:hover { background: #ddd6fe; color: #4c1d95; }
-    .clean-input {
-      flex: 1 1 160px;
-      min-width: 140px;
-      padding: 3px 0;
-      border: 0;
-      outline: none;
-      background: transparent;
-      font-size: 13px;
-      color: #111827;
-      font-family: inherit;
-    }
-    .clean-tip { margin: 8px 0 0; font-size: 11px; line-height: 1.7; color: #9ca3af; }
-  </style>
+  <link rel="stylesheet" href="options.css">
 </head>
-<body class="bg-gray-50 min-h-screen p-8 text-gray-800">
-  <div class="max-w-4xl mx-auto space-y-8">
-    
-    <!-- Header -->
-    <header class="flex items-center space-x-4">
-      <div class="w-12 h-12 bg-blue-600 text-white rounded-xl flex items-center justify-center text-2xl shadow-lg">🚀</div>
-      <div class="min-w-0">
-        <h1 class="text-3xl font-bold text-gray-900">推送到飞书 - 抓取配置</h1>
-        <p class="text-gray-500 mt-1">配置飞书 API 与各个网站的字段抓取规则</p>
-      </div>
-      <div class="ml-auto flex items-center space-x-2 shrink-0">
-        <button id="exportConfigBtn" type="button" class="bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 px-4 py-2 rounded-lg text-sm font-medium transition shadow-xs" title="把当前配置导出为 JSON 文件">⬇ 导出配置</button>
-        <button id="importConfigBtn" type="button" class="bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 px-4 py-2 rounded-lg text-sm font-medium transition shadow-xs" title="从 JSON 文件恢复配置">⬆ 导入配置</button>
-      </div>
-    </header>
+<body class="min-h-screen text-slate-900 antialiased">
 
-    <!-- General Settings -->
-    <section class="bg-white rounded-2xl shadow-xs border border-gray-100 p-6">
-      <h2 class="text-xl font-bold flex items-center space-x-2 text-gray-800 mb-4">
-        <svg class="w-5 h-5 text-blue-500" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a6 6 0 00-6 6v3.586l-.707.707A1 1 0 004 14h12a1 1 0 00.707-1.707L16 11.586V8a6 6 0 00-6-6zM10 18a3 3 0 01-3-3h6a3 3 0 01-3 3z"></path></svg>
-        <span>1. 飞书认证配置</span>
-      </h2>
-      <p class="text-sm text-gray-500 mb-6">填入您的飞书自建应用的 App ID 与 App Secret。需确保应用拥有「多维表格」相关权限。</p>
-      
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">App ID</label>
-          <input type="text" id="feishuAppId" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-hidden transition" placeholder="cli_a4b*************">
+  <!-- 顶部全局工作台栏 -->
+  <header class="topbar">
+    <div class="max-w-7xl mx-auto px-5 sm:px-8 h-15 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <!-- 巧思：黑曜石网页节点 → 飞书格阵徽章 -->
+        <div class="brand-emblem" aria-hidden="true" title="Web to Feishu">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="5" width="7" height="14" rx="2" stroke="rgba(255,255,255,0.72)" stroke-width="1.6"></rect>
+            <path d="M5.5 9h2M5.5 12h2" stroke="rgba(255,255,255,0.45)" stroke-width="1.4" stroke-linecap="round"></path>
+            <path d="M10.5 12h3" stroke="rgba(255,255,255,0.5)" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="1.5 2"></path>
+            <rect x="14.5" y="5" width="3" height="6" rx="1" fill="rgba(255,255,255,0.32)"></rect>
+            <rect class="emblem-target-cell" x="18.2" y="5" width="3" height="6" rx="1"></rect>
+            <rect x="14.5" y="12.5" width="3" height="6.5" rx="1" fill="rgba(255,255,255,0.2)"></rect>
+            <rect x="18.2" y="12.5" width="3" height="6.5" rx="1" fill="rgba(255,255,255,0.38)"></rect>
+          </svg>
         </div>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">App Secret</label>
-          <input type="password" id="feishuAppSecret" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-hidden transition" placeholder="************************">
+
+        <div class="min-w-0">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 class="text-[15px] sm:text-base font-semibold tracking-tight text-slate-900 truncate">Web to Feishu</h1>
+            <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 border border-slate-200/80 bg-white/70">配置台</span>
+            <span id="saveStatusPill" class="save-status-pill" title="当前配置与本地存储的同步状态">
+              <span class="status-dot"></span>
+              <span id="saveStatusText">已同步</span>
+            </span>
+          </div>
         </div>
       </div>
-      <div class="mt-4 flex justify-end">
-        <button id="saveGlobalBtn" class="bg-gray-900 hover:bg-black text-white px-6 py-2 rounded-lg font-medium transition shadow-xs">保存全局配置</button>
-      </div>
-    </section>
 
-    <!-- Rules Settings -->
-    <section class="bg-white rounded-2xl shadow-xs border border-gray-100 p-6">
-      <div class="flex justify-between items-center mb-6">
-        <h2 class="text-xl font-bold flex items-center space-x-2 text-gray-800">
-          <svg class="w-5 h-5 text-purple-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path></svg>
-          <span>2. 网页抓取规则设置</span>
-        </h2>
-        <button id="addRuleBtn" class="bg-purple-100 text-purple-700 hover:bg-purple-200 px-4 py-2 rounded-lg text-sm font-medium transition flex items-center">
-          <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
-          新增站点规则
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="importConfigBtn" type="button" class="btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium bg-white border border-slate-200/90 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer" title="从 JSON 文件恢复配置">
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"></path></svg>
+          <span class="hidden sm:inline">导入</span>
+        </button>
+        <button id="exportConfigBtn" type="button" class="btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium bg-white border border-slate-200/90 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer" title="把当前配置导出为 JSON 文件">
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"></path></svg>
+          <span class="hidden sm:inline">导出</span>
+        </button>
+        <button id="saveGlobalBtn" type="button" class="btn-spring save-cta-btn inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M5 13l4 4L19 7"></path></svg>
+          <span>保存配置</span>
+          <span class="kbd-hint hidden md:inline-flex" id="saveShortcutHint">Ctrl S</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主工作台双栏布局 -->
+  <main class="max-w-7xl mx-auto px-5 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-6 items-start">
+
+    <!-- 左侧导航栏 -->
+    <aside class="lg:sticky lg:top-[82px] space-y-3.5">
+
+      <!-- 飞书凭证入口 -->
+      <div class="sidebar-card p-2">
+        <div class="px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold uppercase tracking-widest text-slate-400">连接</div>
+        <button id="navCredentialsBtn" type="button" class="nav-item-btn">
+          <div class="w-8 h-8 rounded-lg bg-slate-900/[0.04] text-slate-700 flex items-center justify-center shrink-0 border border-slate-900/[0.07]">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"></path></svg>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[13px] font-semibold text-slate-800">飞书应用凭证</span>
+              <span id="credBadgeDot" class="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="凭证状态"></span>
+            </div>
+            <p id="credStatusSub" class="text-[11.5px] text-slate-500 truncate mt-0.5">待配置 App ID / Secret</p>
+          </div>
         </button>
       </div>
 
-      <div id="rulesContainer" class="space-y-6">
-        <!-- Rules will be injected here via JS -->
+      <!-- 规则目录树 -->
+      <div class="sidebar-card p-2.5 flex flex-col max-h-[calc(100vh-216px)]">
+        <div class="flex items-center justify-between gap-2 px-1.5 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-widest text-slate-400">站点规则</span>
+            <span id="sidebarRuleCount" class="tabular-nums inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600">0</span>
+          </div>
+          <button id="addRuleBtn" type="button" class="btn-spring inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-blue-600 hover:bg-blue-50 cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+            新增
+          </button>
+        </div>
+
+        <!-- 规则搜索 -->
+        <div class="relative mb-2">
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+          <input id="ruleSearchInput" type="text" class="ui-input !pl-8 !pr-7 !py-1.5 !text-xs !rounded-lg !bg-slate-50/80 focus:!bg-white" placeholder="搜索规则名、域名或字段..." autocomplete="off">
+          <button id="ruleSearchClearBtn" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 flex items-center justify-center text-xs cursor-pointer" title="清空搜索">×</button>
+        </div>
+
+        <!-- 规则导航列表 -->
+        <div id="ruleNavList" class="space-y-0.5 overflow-y-auto pr-0.5 flex-1 min-h-[120px]">
+          <!-- JS 动态注入 -->
+        </div>
+
+        <div id="ruleNavEmpty" class="hidden py-8 px-3 text-center">
+          <p class="text-xs text-slate-400">没有匹配的站点规则</p>
+        </div>
       </div>
-    </section>
-  </div>
+
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <div class="min-w-0 space-y-4">
+
+      <!-- 视图 A：飞书应用凭证面板 -->
+      <section id="credentialsPanel" class="workspace-panel surface-card vault-card p-6 sm:p-7" hidden>
+        <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-100">
+          <div class="flex items-start gap-3.5">
+            <div class="w-10 h-10 rounded-xl bg-slate-900/[0.04] border border-slate-900/[0.08] text-slate-700 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+            </div>
+            <div>
+              <h2 class="text-base font-semibold text-slate-900">飞书应用凭证</h2>
+              <p class="text-[13px] text-slate-500 mt-1">填入飞书开放平台自建应用的 App ID 与 App Secret，确保应用已开通「多维表格」与「电子表格」读写权限。</p>
+            </div>
+          </div>
+          <button id="goToRulesBtn" type="button" class="btn-spring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200/90 hover:bg-slate-50 text-slate-600 cursor-pointer shrink-0">
+            <span>返回抓取规则</span>
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+          </button>
+        </div>
+
+        <div id="credHealthBanner" class="mt-5 px-3.5 py-2.5 rounded-lg bg-amber-50/70 border border-amber-200/70 text-xs text-amber-800 flex items-center gap-2">
+          <svg class="w-4 h-4 shrink-0 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          <span id="credHealthText">请完善 App ID 与 App Secret，以便在弹窗一键推送数据到飞书表格。</span>
+        </div>
+
+        <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="feishuAppId" class="text-[13px] font-medium text-slate-700">App ID</label>
+              <button id="copyAppIdBtn" type="button" class="text-xs text-blue-600 hover:text-blue-700 font-medium cursor-pointer">复制</button>
+            </div>
+            <input type="text" id="feishuAppId" class="ui-input font-mono" autocomplete="off" spellcheck="false" placeholder="cli_a4b*************">
+            <p class="text-[11px] text-slate-400 mt-1.5">通常以 <code class="font-mono text-slate-500">cli_</code> 开头，可在飞书开发者后台「凭证与基础信息」查看。</p>
+          </div>
+
+          <div>
+            <label for="feishuAppSecret" class="block text-[13px] font-medium text-slate-700 mb-1.5">App Secret</label>
+            <div class="relative">
+              <input type="password" id="feishuAppSecret" class="ui-input font-mono !pr-9" autocomplete="off" spellcheck="false" placeholder="************************">
+              <button id="toggleSecretBtn" type="button" class="secret-toggle-btn" title="显示或隐藏密钥" aria-label="显示或隐藏密钥">
+                <svg id="eyeIconShow" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                <svg id="eyeIconHide" class="w-4 h-4 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"></path></svg>
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1.5">密钥仅存储在浏览器本地扩展中，导出配置时默认剔除明文密钥。</p>
+          </div>
+        </div>
+
+        <!-- 极简三步横向发丝线指引 -->
+        <div class="mt-7 pt-5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-6 text-xs text-slate-500">
+          <div class="flex items-start gap-2.5">
+            <span class="tabular-nums font-mono text-[11px] font-semibold text-slate-400 pt-0.5">01</span>
+            <div>
+              <div class="font-medium text-slate-700 mb-0.5">创建企业自建应用</div>
+              <p class="leading-relaxed text-slate-400">在飞书开放平台创建应用并发布一个可用版本。</p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="tabular-nums font-mono text-[11px] font-semibold text-slate-400 pt-0.5">02</span>
+            <div>
+              <div class="font-medium text-slate-700 mb-0.5">开启表格与附件权限</div>
+              <p class="leading-relaxed text-slate-400">开通 <code class="font-mono text-slate-500">bitable:app</code>、<code class="font-mono text-slate-500">sheets:spreadsheet</code> 与云盘上传权限。</p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5">
+            <span class="tabular-nums font-mono text-[11px] font-semibold text-slate-400 pt-0.5">03</span>
+            <div>
+              <div class="font-medium text-slate-700 mb-0.5">添加应用为文档协作者</div>
+              <p class="leading-relaxed text-slate-400">在目标飞书表格右上角为该应用授予可编辑权限。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 视图 B：抓取规则工作台 -->
+      <section id="rulesPanel" class="workspace-panel space-y-4">
+        <!-- 轻量化工作台栏（无框，直接融入画布排版） -->
+        <div class="flex flex-wrap items-center justify-between gap-3 px-1">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h2 class="text-sm font-semibold text-slate-800">规则工作区</h2>
+            <span class="text-slate-300">/</span>
+            <div class="flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">
+              <span id="rulesCountBadge">0 条规则</span>
+              <span class="text-slate-300">·</span>
+              <span id="fieldsCountBadge">0 个字段</span>
+            </div>
+          </div>
+
+          <div class="segmented-control" role="tablist" aria-label="规则展示模式">
+            <button id="viewModeFocus" type="button" class="segmented-btn is-active" role="tab" aria-selected="true">专注单条</button>
+            <button id="viewModeAll" type="button" class="segmented-btn" role="tab" aria-selected="false">全部展开</button>
+          </div>
+        </div>
+
+        <!-- 规则为空时的引导状态 -->
+        <div id="rulesEmptyState" class="surface-card p-10 text-center" hidden>
+          <div class="w-11 h-11 mx-auto rounded-xl bg-slate-900/[0.04] border border-slate-900/[0.07] text-slate-600 flex items-center justify-center mb-3">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+          </div>
+          <h3 class="text-sm font-semibold text-slate-800">暂无抓取规则</h3>
+          <p class="text-xs text-slate-500 mt-1 mb-4">创建第一条规则来定义网页元素与飞书表格列的映射关系</p>
+          <button id="emptyAddRuleBtn" type="button" class="btn-spring inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+            创建第一条规则
+          </button>
+        </div>
+
+        <!-- 规则容器（保留 id="rulesContainer" 供 JS 收集与渲染） -->
+        <div id="rulesContainer" class="space-y-4">
+          <!-- Rules will be injected here via JS -->
+        </div>
+      </section>
+
+    </div>
+  </main>
 
   <!-- 导出配置模态 -->
   <div id="exportModal" class="cfg-overlay" hidden>
@@ -314,134 +270,216 @@
   <input type="file" id="importFileInput" accept="application/json,.json" hidden>
 
   <!-- Toast Notification -->
-  <div id="toast" role="status" aria-live="polite" class="fixed bottom-6 right-6 translate-y-20 opacity-0 transition-all duration-300 bg-gray-900 text-white px-6 py-3 rounded-xl shadow-2xl flex items-center space-x-3 pointer-events-none z-[70]">
-    <svg class="w-6 h-6 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-    <span id="toastMessage" class="font-medium">配置已保存！</span>
+  <div id="toast" role="status" aria-live="polite" class="toast-banner translate-y-20 opacity-0">
+    <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path class="toast-check-path" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"></path>
+    </svg>
+    <svg id="toastErrorIcon" class="w-4 h-4 text-rose-400 shrink-0 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+    </svg>
+    <span id="toastMessage" class="text-[13px] font-medium leading-snug">配置已保存！</span>
+    <button id="toastUndoBtn" type="button" class="toast-undo-btn" hidden>撤销</button>
   </div>
 
   <!-- Templates -->
   <template id="ruleTemplate">
-    <div class="rule-block border border-gray-200 rounded-xl overflow-hidden transition-all hover:shadow-md relative bg-white">
-      <!-- Header -->
-      <div class="rule-header flex items-center justify-between py-3 px-5 bg-gray-50 border-b border-gray-200 cursor-pointer select-none hover:bg-gray-100 transition-colors">
-        <div class="font-semibold text-gray-800 flex items-center space-x-2 min-w-0">
-          <svg class="w-4 h-4 text-gray-400 toggle-icon transition-transform rotate-180 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-          <span class="rule-header-title text-sm tracking-wide truncate">新规则</span>
+    <div class="rule-block">
+      <!-- 规则头部 -->
+      <div class="rule-header">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <svg class="w-3.5 h-3.5 text-slate-400 toggle-icon rotate-180 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path></svg>
+          <span class="rule-avatar w-6 h-6 rounded-md text-[11px] font-bold font-mono flex items-center justify-center shrink-0 border border-slate-900/[0.06]">R</span>
+          <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <span class="rule-header-title text-[14px] font-semibold text-slate-900 truncate">新规则</span>
+            <span class="rule-url-badge hidden sm:inline-flex truncate max-w-[200px]">未填域名</span>
+            <span class="rule-field-badge tabular-nums text-[11px] font-medium text-slate-400">1 字段</span>
+          </div>
         </div>
-        <div class="flex items-center space-x-1 shrink-0">
-          <button class="copy-rule-btn text-gray-400 hover:text-purple-600 hover:bg-white rounded-lg transition cursor-pointer p-1" title="复制规则">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+        <div class="flex items-center gap-0.5 shrink-0">
+          <button type="button" class="move-rule-up-btn mini-icon-btn" title="上移规则">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
           </button>
-          <button class="delete-rule-btn text-gray-400 hover:text-red-500 hover:bg-white rounded-lg transition cursor-pointer p-1" title="删除规则">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+          <button type="button" class="move-rule-down-btn mini-icon-btn" title="下移规则">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+          </button>
+          <span class="w-px h-3.5 bg-slate-200/80 mx-1"></span>
+          <button type="button" class="copy-rule-btn mini-icon-btn !w-7 !h-7 hover:!text-blue-600 hover:!bg-blue-50/70" title="复制规则">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+          </button>
+          <button type="button" class="delete-rule-btn mini-icon-btn !w-7 !h-7 hover:!text-rose-600 hover:!bg-rose-50/70" title="删除规则">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
           </button>
         </div>
       </div>
 
       <div class="rule-content bg-white">
-        <div class="p-5 space-y-4">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">规则名称 <span class="text-xs text-gray-400 font-normal ml-1">例：达人主页基础数据</span></label>
-            <input type="text" class="rule-name w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="为这段规则起个名字">
-          </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">匹配 URL 关键字 <span class="text-xs text-gray-400 font-normal ml-1">例：xiaohongshu.com</span></label>
-            <input type="text" class="rule-url w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="例如：xingtu.cn">
-          </div>
-        </div>
-        <div class="pt-4 border-t border-gray-100">
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">匹配字段 <span class="text-xs text-gray-400 font-normal ml-1">选填，匹配到更新，未匹配则新增</span></label>
-          <input type="text" class="rule-match-field w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="填写下方已配置的飞书列名，例如：网页链接">
-        </div>
-        <div class="pt-4 border-t border-gray-100">
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">目标页签 <span class="text-xs text-gray-400 font-normal ml-1">选填，抓取前切换</span></label>
-          <div class="flex items-center space-x-2">
-            <input type="text" class="rule-tab-selector flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="页签的 CSS 选择器，例如：#business-tab">
-            <button type="button" class="pick-tab-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上选取页签本身">🎯 拾取</button>
-          </div>
-        </div>
-        <div class="pt-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="md:col-span-2">
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">抓取前预交互元素 <span class="text-xs text-gray-400 font-normal ml-1">选填，用于需悬停/点击才加载的数据</span></label>
-            <div class="flex items-center space-x-2">
-              <input type="text" class="rule-pre-selector flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="CSS选择器，例如：.tooltip-trigger">
-              <button type="button" class="pick-pre-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上点击选取目标元素">🎯 拾取</button>
+        <div class="rule-content-inner">
+          <!-- 基础规则配置 -->
+          <div class="p-5 sm:p-6 space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1.5">规则名称 <span class="text-slate-400 font-normal">· 例：达人基础数据</span></label>
+                <input type="text" class="rule-name ui-input" placeholder="为这段规则起个名字">
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1.5">匹配 URL 关键字 <span class="text-slate-400 font-normal">· 例：xingtu.cn</span></label>
+                <input type="text" class="rule-url ui-input font-mono" placeholder="例如：xiaohongshu.com">
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1.5">去重匹配字段 <span class="text-slate-400 font-normal">· 选填 · 命中更新</span></label>
+                <input type="text" class="rule-match-field ui-input" placeholder="填写下方飞书列名，如：主页链接">
+              </div>
+            </div>
+
+            <!-- 巧思：执行时间轴式高级前置动作 -->
+            <div class="pt-0.5">
+              <button type="button" class="rule-advanced-toggle" aria-expanded="false">
+                <span class="flex items-center gap-2">
+                  <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+                  <span>前置动作：切换页签与预交互</span>
+                  <span class="rule-advanced-badge hidden px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200/60">已配置</span>
+                </span>
+                <svg class="adv-chevron w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+              </button>
+
+              <div class="rule-advanced-body">
+                <div class="rule-advanced-body-inner">
+                  <div class="step-timeline p-4 rounded-xl bg-slate-50/60 border border-slate-200/70 space-y-4">
+                    <div class="step-node">
+                      <label class="block text-xs font-medium text-slate-700 mb-1.5">Step 1 · 切换目标页签 <span class="text-slate-400 font-normal ml-1">选填，抓取前先切到此 Tab</span></label>
+                      <div class="flex items-center gap-2">
+                        <input type="text" class="rule-tab-selector ui-input flex-1 min-w-0 font-mono" placeholder="页签的 CSS 选择器，例如：#business-tab">
+                        <button type="button" class="pick-tab-btn pick-btn" title="在网页上选取页签本身">
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-width="2"></circle><circle cx="12" cy="12" r="3" stroke-width="2"></circle></svg>
+                          <span>拾取</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="step-node grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-200/60">
+                      <div class="md:col-span-2">
+                        <label class="block text-xs font-medium text-slate-700 mb-1.5">Step 2 · 抓取前预交互元素 <span class="text-slate-400 font-normal ml-1">选填，悬停或点击后再提取</span></label>
+                        <div class="flex items-center gap-2">
+                          <input type="text" class="rule-pre-selector ui-input flex-1 min-w-0 font-mono" placeholder="CSS选择器，例如：.tooltip-trigger">
+                          <button type="button" class="pick-pre-btn pick-btn" title="在网页上点击选取目标元素">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-width="2"></circle><circle cx="12" cy="12" r="3" stroke-width="2"></circle></svg>
+                            <span>拾取</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="block text-xs font-medium text-slate-700 mb-1.5">预交互方式</label>
+                        <select class="rule-pre-type ui-select">
+                          <option value="">不需要</option>
+                          <option value="hover">鼠标悬停 (Hover)</option>
+                          <option value="click">鼠标点击 (Click)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">预交互方式 <span class="text-xs text-gray-400 font-normal ml-1">例：鼠标悬停</span></label>
-            <select class="rule-pre-type w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition">
-              <option value="">不需要</option>
-              <option value="hover">鼠标悬停 (Hover)</option>
-              <option value="click">鼠标点击 (Click)</option>
-            </select>
+
+          <!-- 字段映射工作区（轻量化发丝线框 + 数据流向指示器） -->
+          <div class="fields-section px-5 sm:px-6 pb-6 pt-4 border-t border-slate-100">
+            <div class="flex items-center justify-between gap-3 mb-3">
+              <div class="flex items-center gap-3 flex-wrap">
+                <h3 class="text-[13px] font-semibold text-slate-800">字段映射</h3>
+                <div class="pipeline-chip hidden sm:inline-flex" aria-hidden="true">
+                  <span>网页节点</span>
+                  <span class="pipeline-track"><span class="pipeline-dot"></span></span>
+                  <span>飞书列</span>
+                </div>
+              </div>
+              <button type="button" class="add-field-btn btn-spring inline-flex items-center gap-1 text-xs bg-white text-slate-700 hover:text-blue-600 hover:border-blue-300 border border-slate-200/90 px-2.5 py-1.5 rounded-lg font-medium cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                添加字段
+              </button>
+            </div>
+
+            <div class="fields-list-frame">
+              <!-- 桌面端发丝线表头 -->
+              <div class="hidden md:flex items-center gap-3 px-4 py-2 bg-slate-50/75 border-b border-slate-200/60">
+                <div class="w-7 shrink-0 text-[10.5px] font-medium text-slate-400 text-center">#</div>
+                <div class="flex-1 grid grid-cols-12 gap-2.5 text-[11px] font-medium text-slate-400">
+                  <div class="col-span-3">飞书列名</div>
+                  <div class="col-span-6">CSS 选择器 / 截图区域</div>
+                  <div class="col-span-3">提取方式</div>
+                </div>
+                <div class="w-[88px] shrink-0 text-[11px] font-medium text-slate-400 text-right pr-1">操作</div>
+              </div>
+
+              <div class="fields-container">
+                <!-- Fields will be injected here -->
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-      
-      <div class="p-5 border-t border-gray-100 bg-gray-50/60">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="text-sm font-semibold text-gray-800">字段映射列表 <span class="text-xs text-gray-400 font-normal ml-1">网页字段 → 飞书表格列</span></h3>
-          <button class="add-field-btn text-xs bg-purple-100 text-purple-700 hover:bg-purple-200 px-3 py-1.5 rounded-lg flex items-center font-medium transition">
-            <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg> 添加字段
-          </button>
-        </div>
-
-        <!-- Column headers (aligned with field rows) -->
-        <div class="flex items-center space-x-3 px-3 mb-2">
-          <div class="flex-1 grid grid-cols-12 gap-3 text-xs font-medium text-gray-400">
-            <div class="col-span-3">飞书列名</div>
-            <div class="col-span-6">CSS 选择器</div>
-            <div class="col-span-3">提取类型</div>
-          </div>
-          <div class="w-7 shrink-0"></div>
-          <div class="w-7 shrink-0"></div>
-        </div>
-
-        <div class="fields-container space-y-2">
-          <!-- Fields will be injected here -->
-        </div>
-      </div>
       </div>
     </div>
   </template>
 
   <template id="fieldTemplate">
-    <div class="field-item bg-white p-3 rounded-lg border border-gray-200 transition-colors hover:border-gray-300 group">
-      <div class="flex items-center space-x-3">
-        <div class="flex-1 min-w-0 grid grid-cols-12 gap-3">
-          <div class="col-span-3">
-            <input type="text" class="field-name w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition" placeholder="例如：主页链接">
+    <div class="field-item group" data-field-kind="text">
+      <div class="flex items-start md:items-center gap-3">
+        <!-- 巧思：序号 01/02 悬停切换调序控件 -->
+        <div class="hidden md:flex field-order-slot">
+          <span class="field-index-label tabular-nums">01</span>
+          <div class="field-order-controls">
+            <button type="button" class="move-field-up-btn mini-icon-btn !w-5 !h-3.5" title="上移字段">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 15l7-7 7 7"></path></svg>
+            </button>
+            <button type="button" class="move-field-down-btn mini-icon-btn !w-5 !h-3.5" title="下移字段">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"></path></svg>
+            </button>
           </div>
-          <div class="col-span-6 flex items-center space-x-2">
-            <input type="text" class="field-selector flex-1 min-w-0 px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="CSS选择器，例如：a.profile-link">
+        </div>
+
+        <div class="flex-1 min-w-0 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
+          <div class="md:col-span-3">
+            <input type="text" class="field-name ui-input" placeholder="飞书列名，如：主页链接">
+          </div>
+          <div class="md:col-span-6 flex items-center gap-2">
+            <input type="text" class="field-selector ui-input flex-1 min-w-0 font-mono" placeholder="CSS选择器，例如：a.profile-link">
             <input type="hidden" class="field-region">
-            <button type="button" class="pick-field-btn shrink-0 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-lg transition text-sm font-medium whitespace-nowrap" title="在网页上点击选取目标元素">🎯 拾取</button>
+            <button type="button" class="pick-field-btn pick-btn" title="在网页上点击选取目标元素">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-width="2"></circle><circle cx="12" cy="12" r="3" stroke-width="2"></circle></svg>
+              <span>拾取</span>
+            </button>
           </div>
-          <div class="col-span-3 space-y-2">
-            <select class="field-type w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition">
+          <div class="md:col-span-3 space-y-2">
+            <select class="field-type ui-select">
               <option value="text">提取文本内容</option>
               <option value="href">提取链接 (href)</option>
               <option value="src">提取图片 (src)</option>
               <option value="html">提取内部HTML</option>
               <option value="value">提取表单值 (value)</option>
               <option value="attr">提取属性 (attr)</option>
-              <option value="current_url">当前页面 URL (不使用选择器)</option>
+              <option value="current_url">当前页面 URL (无选择器)</option>
               <option value="module_screenshot">模块截图</option>
               <option value="screenshot">自由框选截图</option>
             </select>
-            <input type="text" class="field-attr hidden w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-hidden transition font-mono" placeholder="属性名，如 data-id" title="要提取的属性名，例如 data-author-level、aria-label、title">
+            <input type="text" class="field-attr hidden ui-input font-mono" placeholder="属性名，如 data-id" title="要提取的属性名，例如 data-author-level、aria-label、title">
           </div>
         </div>
-        <button type="button" class="field-clean-btn" title="抓取后剔除指定文案" aria-label="抓取后剔除指定文案" aria-expanded="false">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L15 12.414V19a1 1 0 01-.553.894l-4 2A1 1 0 019 21v-8.586L3.293 6.707A1 1 0 013 6V4z"></path></svg>
-          <span class="field-clean-count" hidden></span>
-        </button>
-        <button class="delete-field-btn shrink-0 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition p-1.5 opacity-60 group-hover:opacity-100" title="删除字段">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-        </button>
+
+        <!-- 行尾动作组 -->
+        <div class="flex items-center gap-0.5 shrink-0 pt-1 md:pt-0">
+          <button type="button" class="field-clean-btn" title="抓取后剔除指定文案" aria-label="抓取后剔除指定文案" aria-expanded="false">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L15 12.414V19a1 1 0 01-.553.894l-4 2A1 1 0 019 21v-8.586L3.293 6.707A1 1 0 013 6V4z"></path></svg>
+            <span class="field-clean-count" hidden></span>
+          </button>
+          <button type="button" class="duplicate-field-btn field-action-btn" title="复制此字段">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+          </button>
+          <button type="button" class="delete-field-btn field-action-btn" title="删除字段">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+          </button>
+        </div>
       </div>
+
       <div class="field-clean-panel" hidden>
         <div class="clean-head">
           <span class="clean-title">抓取后剔除文案</span>
