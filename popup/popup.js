@@ -743,10 +743,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     try {
       const rulesToRun = selectedIdx === '__all__' ? matchedRules : [currentRule];
+      const responses = [];
       const merged = await executeRuleBatch(rulesToRun, async (rule, index) => {
         currentRule = rule;
+        if (responses[index]) return handleExtractResponse(responses[index], rule);
+        const group = planTextRead(rulesToRun, index);
+        const message = { action: 'EXTRACT_DATA', rule: group?.rule || rule };
         setLoadingText(`正在抓取 ${index + 1}/${rulesToRun.length}：${rule.name || '规则'}`);
-        let response = await sendTabMessage(tab.id, { action: 'EXTRACT_DATA', rule });
+        let response = await sendTabMessage(tab.id, message);
         if (response?.transportError) {
           await new Promise((resolve, reject) => {
             chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/module-capture.js', 'content/content.js'] }, () => {
@@ -754,9 +758,11 @@ document.addEventListener('DOMContentLoaded', async () => {
               else resolve();
             });
           });
-          response = await sendTabMessage(tab.id, { action: 'EXTRACT_DATA', rule });
+          response = await sendTabMessage(tab.id, message);
         }
-        return await handleExtractResponse(response, rule);
+        if (!group) return handleExtractResponse(response, rule);
+        group.split(response).forEach((part, offset) => { responses[index + offset] = part; });
+        return handleExtractResponse(responses[index], rule);
       });
       currentRule = { matchField: merged.matchField };
       extractedData = merged.data;

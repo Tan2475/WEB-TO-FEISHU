@@ -7,6 +7,9 @@ importScripts('../shared/storage.js', '../shared/feishu.js');
  */
 async function blobToDataUrl(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (typeof bytes.toBase64 === 'function') {
+    return `data:${blob.type || 'image/png'};base64,${bytes.toBase64()}`;
+  }
   const chunkSize = 0x8000;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunkSize) {

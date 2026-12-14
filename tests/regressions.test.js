@@ -133,7 +133,7 @@ function contentClient({ shadow = false, lateRoot = false, revealAt = 1000, preA
     document: {
       querySelector: s => {
         if (!shadow && s === '#pre' && clock >= preAt) return pre;
-        if (s === '#field' && fieldAt !== null) return { innerText: opened && clock >= fieldAt ? '已加载' : mask };
+        if (s === '#field' && fieldAt !== null) return { innerText: (opened || hovers) && clock >= fieldAt ? '已加载' : mask };
         return null;
       },
       querySelectorAll: () => shadow ? [{ shadowRoot: root1 }, ...(added ? [{ shadowRoot: root2 }] : [])] : []
@@ -149,14 +149,30 @@ function contentClient({ shadow = false, lateRoot = false, revealAt = 1000, preA
     extract: (preType = 'click') => new Promise(resolve => listener({ action: 'EXTRACT_DATA', rule: {
       preSelector: '#pre', preType, fields: [{ name: '字段', selector: '#field', type: 'text' }, { name: '来源', type: 'current_url' }]
     } }, {}, resolve)),
+    elapsed: () => clock,
     state: () => ({ clicks, hovers, opened }), context
   };
 }
+
+test('fast reveal skips the fixed wait but an existing value still gets time to refresh', async () => {
+  for (const preType of ['click', 'hover']) {
+    const fast = contentClient({ fieldAt: 0, mask: '***' });
+    assert.equal((await fast.extract(preType)).data.字段, '已加载');
+    assert.ok(fast.elapsed() < 500);
+  }
+  const stale = contentClient({ fieldAt: 400, mask: '旧值' });
+  assert.equal((await stale.extract()).data.字段, '已加载');
+  const loading = contentClient({ fieldAt: 400, mask: '加载中…' });
+  assert.equal((await loading.extract()).data.字段, '已加载');
+  const slow = contentClient({ fieldAt: 5400, mask: '***' });
+  assert.equal((await slow.extract()).data.字段, '已加载');
+});
 
 test('single click still waits for slowly loaded content without closing it', async () => {
   const client = contentClient({ shadow: true, lateRoot: true, revealAt: 3100 });
   const result = await client.extract();
   assert.equal(result.data['字段'], '已加载');
+  assert.ok(client.elapsed() < 4200);
   assert.equal(client.state().clicks, 1);
 });
 
@@ -422,6 +438,26 @@ test('background success still displays the actual operation', async () => {
   await page.init();
   await page.el('confirmPushBtn').events.click();
   assert.equal(page.el('resultMsg').textContent, '已更新匹配行');
+});
+
+test('same-tab reads share one request and restore field names and warning owners', async () => {
+  const rules = ['概览', '商业', '连接'].map(name => ({
+    name, url: 'example.com', tabSelector: '#tab', matchField: 'ID',
+    fields: [{ name: 'ID', selector: '#id' }, { name, selector: '.metric' }]
+  }));
+  const page = pageClient('popup/popup.js', { writeFails: false, rules,
+    extractionResults: { 概览: { data: { 0: 'abc', 1: 'A', 2: 'abc', 3: null, 4: 'abc', 5: 'C' }, missing: ['3'] } },
+    runtimeResponse: { success: true, result: { operation: 'created' } }
+  });
+  await page.init();
+  page.el('ruleSelector').value = '__all__';
+  page.el('targetDbUrl').value = 'https://example.feishu.cn/sheets/test';
+  await page.el('extractBtn').events.click();
+  assert.equal(page.tabRequests.length, 1);
+  assert.equal(page.tabRequests[0].rule.fields.length, 6);
+  assert.match(page.el('shotWarning').textContent, /商业.*未找到.*商业/);
+  await page.el('confirmPushBtn').events.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(page.runtimeRequests[0].recordData)), { ID: 'abc', 概览: 'A', 连接: 'C' });
 });
 
 test('batch popup extracts three rules in order and sends exactly one merged write after confirmation', async () => {

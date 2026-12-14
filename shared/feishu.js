@@ -190,6 +190,7 @@ function mimeToExt(mime) {
 }
 
 function base64ToBytes(base64) {
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -242,10 +243,11 @@ async function writeSheetImage(accessToken, spreadsheetToken, range, image, fiel
   const url = `https://open.feishu.cn/open-apis/sheets/v2/spreadsheets/${spreadsheetToken}/values_image`;
   const fileName = buildMediaName(fieldName, image.ext);
 
-  const payloads = [image.base64, Array.from(base64ToBytes(image.base64))];
   let lastError = null;
 
-  for (const payload of payloads) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // 仅在飞书拒绝 base64 时才展开整张图片的字节数组。
+    const payload = attempt === 0 ? image.base64 : Array.from(base64ToBytes(image.base64));
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -642,11 +644,8 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
     const fields = Object.fromEntries(Object.entries(recordData)
       .filter(([name, value]) => !recordId || (value != null && name !== matchField)));
 
-    // 超链接列必须先转成 { link, text }，否则纯文本会被飞书判为 URLFieldConvFail 而整条失败。
-    if (Object.keys(fields).length > 0) {
-      adaptUrlFields(fields, await fieldMapPromise, warnings);
-    }
-
+    // 匹配成功或确认无匹配后才上传，避免重复记录等错误留下孤立素材。
+    const attachments = Object.create(null);
     const uploadTotal = Object.keys(screenshots).length;
     let uploadCount = 0;
     const uploads = Object.entries(screenshots).map(([name, dataUrl]) => async () => {
@@ -658,9 +657,14 @@ async function appendToFeishu(appId, appSecret, feishuUrl, recordData, screensho
         return;
       }
       const fileToken = await uploadBitableImage(accessToken, parsed.token, image, name);
-      fields[name] = [{ file_token: fileToken }];
+      attachments[name] = [{ file_token: fileToken }];
     });
-    await runWithConcurrency(uploads, 3);
+    const [fieldMap] = await Promise.all([
+      Object.keys(fields).length ? fieldMapPromise : null,
+      runWithConcurrency(uploads, 3)
+    ]);
+    adaptUrlFields(fields, fieldMap, warnings);
+    for (const [name, value] of Object.entries(attachments)) fields[name] = value;
 
     if (recordId && Object.keys(fields).length === 0) {
       return { record_id: recordId, warnings, operation: 'updated' };

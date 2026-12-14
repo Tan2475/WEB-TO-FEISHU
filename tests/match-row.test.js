@@ -314,6 +314,32 @@ test('sheet match reuses sub-sheet metadata instead of querying twice', async ()
   assert.equal(c.requests.filter(r => r.url.includes('/sheets/query')).length, 1);
 });
 
+test('sheet images only decode bytes on a base64 rejection', async () => {
+  const bodies = [];
+  const context = load('shared/feishu.js', {
+    fetch: async (_, options) => {
+      bodies.push(JSON.parse(options.body).image);
+      return { json: async () => ({ code: bodies.length === 2 ? 1 : 0 }) };
+    }
+  });
+  let decodes = 0;
+  context.base64ToBytes = value => { decodes++; return Buffer.from(value, 'base64'); };
+  const write = () => context.writeSheetImage('token', 'sheet', 's!A2:A2', { base64: 'AQI=', ext: 'png' }, '图');
+  await write();
+  assert.equal(decodes, 0);
+  await write();
+  assert.equal(decodes, 1);
+  assert.deepEqual(bodies, ['AQI=', 'AQI=', [1, 2]]);
+});
+
+test('bitable overlaps schema read with upload but waits for both before writing', async () => {
+  const c = client({ type: 'base', fieldSchema: [{ field_name: '链接', type: 15 }] });
+  await c.run({ 链接: 'https://example.com' }, { 图: 'data:image/png;base64,AA==' }, '');
+  assert.equal(c.maxInFlight(), 2);
+  assert.equal(c.writes[0].body.fields.图[0].file_token, 'image-token');
+  assert.ok(c.writes[0].body.fields.链接.link);
+});
+
 test('bitable uploads every screenshot and keeps all attachment fields', async () => {
   const c = client({ type: 'base', pages: [[]] });
   const shots = {

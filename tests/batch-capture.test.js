@@ -35,3 +35,47 @@ test('different match fields are rejected before any extraction starts', () => {
   assert.equal(c.executionMatchField([{ matchField: 'ID' }, {}]), 'ID');
   assert.equal(c.executionMatchField([{}, {}]), '');
 });
+
+test('text groups stop at page actions and conflicts block subsequent actions', async () => {
+  const c = batch();
+  const a = { name: '甲', fields: [{ name: 'ID', selector: '#id' }] };
+  const b = { ...a, name: '乙' };
+  for (const change of [{ tabSelector: '#tab' }, { preSelector: '#click', preType: 'click' },
+    { preSelector: '#hover', preType: 'hover' }, { fields: [{ type: 'screenshot' }] }]) {
+    const boundary = { ...a, ...change };
+    assert.equal(c.planTextRead([a, boundary, b], 0), null);
+    const rules = [a, b, boundary];
+    const group = c.planTextRead(rules, 0);
+    assert.equal(group.rule.fields.length, 2);
+    const parts = group.split({ data: { 0: 'one', 1: 'two' } });
+    let calls = 0;
+    await assert.rejects(c.executeRuleBatch(rules, () => parts[calls++]), /ID.*甲.*乙.*冲突/);
+    assert.equal(calls, 2);
+  }
+});
+
+test('waiting only polls missing selectors and rechecks replaced nodes before returning', async () => {
+  let listener, time = 0, reads = 0;
+  const c = vm.createContext({
+    window: {}, console: { log() {}, error() {} },
+    chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } },
+    Date: { now: () => time },
+    setTimeout(fn, ms) { time += ms; queueMicrotask(fn); },
+    document: {
+      querySelectorAll: () => [],
+      querySelector(selector) {
+        if (selector === '#late') return time >= 900 ? { innerText: '就绪' } : null;
+        reads++;
+        return { innerText: time < 500 ? '旧值' : '新值', href: 'url' };
+      }
+    }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content/content.js'), 'utf8'), c);
+  const fields = [{ name: '标题', selector: '#a' }, { name: '链接', selector: '#a', type: 'href' },
+    { name: '延迟字段', selector: '#late' }];
+  const response = await new Promise(resolve => listener({ action: 'EXTRACT_DATA', rule: { fields } }, {}, resolve));
+  assert.equal(response.data.标题, '新值');
+  assert.equal(response.data.链接, 'url');
+  assert.equal(response.data.延迟字段, '就绪');
+  assert.equal(reads, 2);
+});

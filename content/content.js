@@ -377,13 +377,22 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
 
   function queryVisibleField(selector, accept = () => true) {
     const visible = el => el && (!el.getClientRects || (el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible')) && accept(el);
-    const first = deepQuery(selector);
-    if (visible(first)) return first;
-    for (const root of [document, ...getShadowRoots()]) {
+    // 同页签组件常保留隐藏副本，先找主文档中的可见匹配，避免提前遍历全页组件。
+    const findVisible = root => {
+      const hit = queryInRoot(root, selector);
+      if (visible(hit)) return hit;
+      if (!hit) return null;
       try {
-        const hit = Array.from(root.querySelectorAll(selector)).find(visible);
-        if (hit) return hit;
+        for (const el of root.querySelectorAll(selector)) {
+          if (el !== hit && visible(el)) return el;
+        }
       } catch (_) { return null; }
+    };
+    const direct = findVisible(document);
+    if (direct) return direct;
+    for (const root of getShadowRoots()) {
+      const match = findVisible(root);
+      if (match) return match;
     }
     return null;
   }
@@ -432,7 +441,8 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
    */
   const PLACEHOLDER_MASK_RE = /[*＊•]{3,}/;
   const isPlaceholderMask = value => typeof value === 'string' && PLACEHOLDER_MASK_RE.test(value);
-  const hasUsableValue = value => hasFieldValue(value) && !isPlaceholderMask(value);
+  const hasUsableValue = value => hasFieldValue(value) && !isPlaceholderMask(value) &&
+    !(typeof value === 'string' && /^(?:加载中|正在加载|loading)[.…。]*$/i.test(value.trim()));
 
   /**
    * 抓取后剔除指定文案（按普通文字匹配，用户不需要写正则）。
@@ -473,22 +483,38 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
   }
 
   async function waitForFields(fields, timeout, visibleOnly, requireValue) {
-    if (!fields.length) return [];
+    const nodes = new Map();
+    if (!fields.length) return { missing: [], nodes };
 
     const deadline = Date.now() + timeout;
-    const findMissing = query => fields.filter(field => {
-      const el = query(field.selector);
+    let pending = fields;
+    const findMissing = (candidates, query) => candidates.filter(field => {
+      if (!nodes.has(field.selector)) nodes.set(field.selector, query(field.selector));
+      const el = nodes.get(field.selector);
       return !el || (requireValue && !hasUsableValue(readFieldValue(el, field.type, field.attr)));
     });
-    const query = visibleOnly ? queryVisibleField : requireValue ? deepQuery : safeQuery;
+    // 普通字段优先查主文档。等待较久时再探测新挂载的组件，避免每 100ms 全页扫描。
+    let nextProbe = Date.now() + 300;
     for (;;) {
-      const missing = findMissing(query);
-      if (missing.length === 0) return [];
+      nodes.clear();
       if (Date.now() >= deadline) {
         // 等待期间可能新增 Web Component，不能沿用预交互前的根节点列表。
         resetShadowRootCache();
-        return findMissing(visibleOnly ? queryVisibleField : deepQuery);
+        return { missing: findMissing(fields, visibleOnly ? queryVisibleField : deepQuery), nodes };
       }
+      const probe = Date.now() >= nextProbe;
+      if (probe) {
+        resetShadowRootCache();
+        nextProbe = Date.now() + 1000;
+      }
+      const query = visibleOnly ? queryVisibleField : (requireValue || probe) ? deepQuery : safeQuery;
+      // 等待中只查缺项。补齐时在同一轮重查其他字段，避免保留页面重绘前的旧节点。
+      let missing = findMissing(pending, query);
+      if (!missing.length && pending !== fields) {
+        missing = findMissing(fields, visibleOnly ? queryVisibleField : deepQuery);
+      }
+      if (!missing.length) return { missing, nodes };
+      pending = missing;
       await sleep(100);
     }
   }
@@ -1015,14 +1041,21 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
 
           // 1. 预交互：把「悬停/点击才出现」的节点先唤醒
           let preActed = false;
+          let initialWait = 500;
           let preActionWarning;
           if (rule.preSelector && rule.preType) {
             const preEl = await waitForPreActionTarget(rule.preSelector, rule.preType);
             if (preEl) {
               console.log(`[Scraper] Pre-action: ${rule.preType} on ${rule.preSelector}`);
+              // 只有所有目标都明确为空或掩码时才提前轮询。已有旧值或需截图时保留渲染等待。
+              if (!visibleOnly && selectorFields.length && !rule.fields.some(f => f.type === 'screenshot') &&
+                  selectorFields.every(field => {
+                    const el = safeQuery(field.selector);
+                    return el && !hasUsableValue(readFieldValue(el, field.type, field.attr));
+                  })) initialWait = 100;
               runPreAction(preEl, rule.preType);
               preActed = true;
-              await sleep(500);
+              await sleep(initialWait);
               resetShadowRootCache();
             } else {
               preActionWarning = '预交互元素未就绪，已跳过预交互。';
@@ -1032,8 +1065,8 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
           // 2. 等字段真正出现，而不是死等固定时长
           // 点击型预交互后内容常带「假加载」延迟：掩码（***）先渲染，真实值
           // 1~3 秒后才替换。因此点击后给到 5 秒窗口，掩码不计为就绪。
-          const waitTimeout = preActed ? (rule.preType === 'click' ? 5000 : 1800) : 1200;
-          const missing = await waitForFields(selectorFields, waitTimeout, visibleOnly, preActed);
+          const waitTimeout = preActed ? (rule.preType === 'click' ? 5500 : 2300) - initialWait : 1200;
+          const { missing, nodes } = await waitForFields(selectorFields, waitTimeout, visibleOnly, preActed);
 
           // 3. 悬停可补触发一次；点击型开关重复点击可能关闭刚打开的弹层。
           if (missing.length > 0 && preActed && rule.preType === 'hover') {
@@ -1043,6 +1076,7 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
               runPreAction(preEl, rule.preType);
               await sleep(300);
               await waitForFields(missing, 1200, visibleOnly, true);
+              nodes.clear();
             }
           }
 
@@ -1063,7 +1097,10 @@ if (!window.__FEISHU_SCRAPER_INJECTED) {
             if (field.type === 'current_url') {
               value = window.location.href;
             } else if (field.selector) {
-              const el = visibleOnly ? queryVisibleField(field.selector) : deepQuery(field.selector);
+              if (!nodes.has(field.selector)) {
+                nodes.set(field.selector, visibleOnly ? queryVisibleField(field.selector) : deepQuery(field.selector));
+              }
+              const el = nodes.get(field.selector);
               if (el) {
                 value = readFieldValue(el, field.type, field.attr);
               } else {
